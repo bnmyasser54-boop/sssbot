@@ -26,17 +26,26 @@ export interface PipeSessionHandlers {
   onClose(): void;
 }
 
+let cachedPipePath: string | undefined;
+
 export function defaultPipePath(): string {
+  // External override (tests) still wins.
   if (process.env.SILKHUB_PIPE) return process.env.SILKHUB_PIPE;
+  if (cachedPipePath) return cachedPipePath;
   // Unique per engine process: Windows pipe names are machine-global, so a
-  // stale engine or a stale game's DLL from a previous run must never be
-  // able to hijack (or steal) this session's connection. The env var is
-  // self-assigned here so the injector → game → DLL chain inherits it.
-  const unique = process.platform === 'win32'
+  // stale engine or a stale game's DLL from a previous run must never hijack
+  // this session's connection. Deliberately NOT written into process.env —
+  // mutating env in bun on Windows corrupts the child-process environment
+  // block (spawn produced zero output). The name travels via argv instead.
+  cachedPipePath = process.platform === 'win32'
     ? `\\\\.\\pipe\\silkroad-hub-${process.pid}`
     : path.join(os.tmpdir(), `silkroad-hub-${process.pid}.sock`);
-  process.env.SILKHUB_PIPE = unique;
-  return unique;
+  return cachedPipePath;
+}
+
+/** Same value defaultPipePath() resolves to — for spawn argv etc. */
+export function getPipePath(): string {
+  return defaultPipePath();
 }
 
 export function encodeFrame(type: number, payload: Buffer = Buffer.alloc(0)): Buffer {

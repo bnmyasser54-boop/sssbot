@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { Account, LogLevel } from '../../../shared/protocol.js';
 import { loadConfig } from '../config.js';
 import {
+  getPipePath,
   MSG_C2S,
   MSG_EVENT,
   MSG_S2C,
@@ -359,11 +360,20 @@ function defaultLaunch(
       return;
     }
 
-    console.log(`[launch] spawning ${exe} (pipe=${process.env.SILKHUB_PIPE ?? 'default'})`);
-    // argv[2] = pipe name: env inheritance from bun-spawned children is not
-    // trusted on Windows; the injector re-publishes it to the game natively.
-    const child = spawn(exe, [gamePath, `--pipe=${process.env.SILKHUB_PIPE ?? ''}`], { stdio: ['ignore', 'pipe', 'pipe'] });
-    console.log(`[launch] injector child pid=${child.pid ?? '?'} — waiting for PID line`);
+    const pipePath = getPipePath();
+    let exeStat = '';
+    try {
+      const st = fs.statSync(exe);
+      exeStat = ` (${st.size}B)`;
+    } catch { exeStat = ' (STAT FAILED)'; }
+    console.log(`[launch] spawning ${exe}${exeStat} pipe=${pipePath}`);
+    // Pipe name travels via argv (bulletproof); env passed as a FRESH object
+    // — never rely on mutated process.env in bun/Windows child spawning.
+    const child = spawn(exe, [gamePath, `--pipe=${pipePath}`], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, SILKHUB_PIPE: pipePath },
+    });
+    console.log(`[launch] injector child pid=${child.pid ?? 'NONE'} — waiting for PID line`);
     let resolved = false;
     let out = '';
 
@@ -375,7 +385,7 @@ function defaultLaunch(
       try { child.kill(); } catch { /* already gone */ }
       const trail = readDllStatusTrail();
       reject(new Error(
-        `Injector produced no output within 15s (last output: ${JSON.stringify(out.slice(-160))})`
+        `Injector produced no output within 15s (child pid=${child.pid ?? 'NONE'}, last output: ${JSON.stringify(out.slice(-160))})`
         + (trail ? ` | DLL trail: ${trail}` : ''),
       ));
     }, 15_000);
