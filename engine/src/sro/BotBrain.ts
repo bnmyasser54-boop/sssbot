@@ -23,6 +23,8 @@ export interface BrainActions {
   attack(id: number): void;
   pickup(id: number): void;
   useItem(slot: number, templateId: number): void;
+  /**0x3053: mode1 = bind point, mode2 = current spot */
+  resurrect(mode: 1 | 2): void;
   log(level: 'info' | 'warn' | 'error', msg: string): void;
   onKill(): void;
   onExp(amount: number): void;
@@ -49,6 +51,7 @@ export class BotBrain {
   private lastMoveAt = 0;
   private lastWanderAt = 0;
   private lastPotionAt = 0;
+  private lastResurrectAt = 0;
   private lastPickupAt = 0;
   private deadSince: number | null = null;
   private lastDeathLogAt = 0;
@@ -105,16 +108,18 @@ export class BotBrain {
 
     const t = this.now();
 
-    // --- death handling -------------------------------------------------
-    if (self.lifeState !== 0) {
+    // --- death handling: wait deadDelay →0x3053 resurrect request -------
+    if (self.lifeState === 2) {
       if (this.deadSince === null) {
         this.deadSince = t;
         this.targetId = null;
         this.selectedId = null;
-        this.actions.log('warn', 'died — waiting for revival');
-      } else if (t - this.deadSince > s.deadDelay * 1000 && t - this.lastDeathLogAt > 15000) {
-        this.lastDeathLogAt = t;
-        this.actions.log('warn', `still dead after ${s.deadDelay}s — revive manually (auto-revive deferred)`);
+        this.actions.log('warn', 'died — waiting to resurrect');
+      } else if (t - this.deadSince >= s.deadDelay * 1000 && t - this.lastResurrectAt > 10_000) {
+        this.lastResurrectAt = t;
+        const mode: 1 | 2 = self.level < 10 ? 2 : 1;
+        this.actions.resurrect(mode);
+        this.actions.log('warn', `resurrect request → ${mode === 1 ? 'bind point' : 'current spot'} (retry in 10s if no answer)`);
       }
       return;
     }

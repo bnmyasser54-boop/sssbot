@@ -81,7 +81,7 @@ export interface SelfState {
   exp: number;
   gold: number;
   name: string;
-  lifeState: number; // 0 = alive
+  lifeState: number; // LifeState:1=Alive,2=Dead
   inventory: InvItem[];
 }
 
@@ -297,7 +297,7 @@ function spawnRecord(cur: Cursor, ref: RefData, group: boolean): Entity {
     const e: MonsterEntity = {
       kind: 'monster', uniqueId: b.uniqueId, ref: rec, pos: b.pos,
       name: rec.objName, level: 1, hp: 100, maxHp: 100,
-      alive: b.life !== 4, rarity,
+      alive: b.life !== 2, rarity, // LifeState.Dead =2
     };
     return e;
   }
@@ -536,7 +536,11 @@ export class World {
           const isSelf = id === this.self?.uniqueId;
           if (mask === 1 || mask === 3) {
             const hp = cur.i32();
-            if (isSelf && this.self) { this.self.hp = hp; this.ev.onSelfVitals?.(); }
+            if (isSelf && this.self) {
+              this.self.hp = hp;
+              this.self.lifeState = hp > 0 ? 1 : 2; // LifeState:1=Alive,2=Dead
+              this.ev.onSelfVitals?.();
+            }
             else if (!isSelf) {
               const t = this.entities.get(id);
               if (t && t.kind === 'monster') { t.hp = hp; if (hp <= 0) t.alive = false; }

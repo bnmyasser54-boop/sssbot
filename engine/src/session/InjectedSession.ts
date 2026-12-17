@@ -22,8 +22,8 @@ import { Pk2Reader } from '../sro/pk2.js';
 import { buildRefData, writeRefData } from '../sro/refdata.js';
 import { BotBrain, type BrainSettings } from '../sro/BotBrain.js';
 import {
-  OP_MOVE, OP_SELECT, OP_ACTION, OP_USE_ITEM,
-  buildMove, buildSelect, buildBasicAttack, buildPickup, buildUseItem,
+  OP_MOVE, OP_SELECT, OP_ACTION, OP_USE_ITEM, OP_RESURRECT,
+  buildMove, buildSelect, buildBasicAttack, buildPickup, buildUseItem, buildResurrect,
 } from '../sro/packets.js';
 
 /** Injected session — drives the REAL game client through the injected DLL. */
@@ -89,6 +89,7 @@ export class InjectedSession {
         attack: (id) => this.sendGame(OP_ACTION, buildBasicAttack(id)),
         pickup: (id) => this.sendGame(OP_ACTION, buildPickup(id)),
         useItem: (slot, tid) => this.sendGame(OP_USE_ITEM, buildUseItem(slot, tid)),
+        resurrect: (mode) => this.sendGame(OP_RESURRECT, buildResurrect(mode)),
         log: (level, msg) => this.onLog(level, msg),
         onKill: () => { this.account.stats.kills += 1; this.onChange(); },
         onExp: (amount) => {

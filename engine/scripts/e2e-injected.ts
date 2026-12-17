@@ -56,6 +56,7 @@ const account: Account = {
     uptimeSec: 0,
     location: 'Constantinople',
   },
+  settings: { protection: { deadDelay: 1 } }, // resurrect after1s in this test
   createdAt: Date.now(),
 };
 
@@ -155,6 +156,18 @@ if (!logs.some((l) => l.toLowerCase().includes('potion'))) fail('missing potion 
 console.log('   ✓ HP potion used');
 if (!logs.some((l) => l.includes('character data'))) fail('missing character-data log');
 console.log('   ✓ character data parsed');
+
+// ---- death →0x3053 resurrect ------------------------------------------
+console.log('>> death → resurrect');
+const resDeadline = Date.now() + 15_000;
+while (!logs.some((l) => l.includes('resurrect request')) && Date.now() < resDeadline) {
+  if (account.state === 'error') fail(`hit error state: ${account.lastError}`);
+  await new Promise((r) => setTimeout(r, 100));
+}
+if (!logs.some((l) => l.includes('died'))) fail('missing died log');
+console.log('   ✓ death detected (LifeState.Dead)');
+if (!logs.some((l) => l.includes('resurrect request'))) fail(`missing resurrect log; last: ${logs.slice(-8).join(' | ')}`);
+console.log('   ✓ resurrect request sent (0x3053)');
 
 const pid = gameProc!.pid!;
 console.log('>> stop()');

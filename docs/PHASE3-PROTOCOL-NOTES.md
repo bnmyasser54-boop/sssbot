@@ -96,7 +96,7 @@ u8 hasDestination → if dest: FromPacketConditional(false) else u8 + i16 angle;
 u8 hasSource → if source: u16 region + (non-dungeon: i16/10, f32, i16/10) (dungeon: i32/10, f32, i32/10)
 
 ### State.Deserialize (Rigid)
-u8 lifeState (0→Alive); u8 unk (>Thailand); u8 motionState; u8 bodyState; u8 hasRedArrow (>Vietnam193);
+u8 lifeState (**1=Alive,2=Dead** — `LifeState` enum, cast of the raw byte); u8 unk (>Thailand); u8 motionState; u8 bodyState; u8 hasRedArrow (>Vietnam193);
 f32 walkSpeed, runSpeed, berzerkSpeed; u8 buffCount → each: u32 skillId, u32 token [, bool if record.Params contains 1701213281 — needs SkillData, else assume absent]
 
 ### SpawnManager.Parse (0x3015 / group type 0x01)
@@ -149,6 +149,17 @@ RefObjChar/RefObjItem add more columns (MaxHealth etc — fetch when needed).
 - Folder's child block = entry.DataPosition; block chain: entries[19].NextBlock (overflow blocks)
 - File content: PLAIN bytes at DataPosition, length Size (no decrypt!)
 - Path resolve: split by '\', folder entries matched case-insensitive prefix; root "" blocks = ReadBlocksAt(256)
+
+## Death & resurrect (implemented)
+- **LifeState** (State.Deserialize byte): `Alive=0x01`, `Dead=0x02` — enum cast, no offset.
+- Self death detected via **0x3057** HP→0 (world sets `lifeState=2`; hp>0 restores `1`).
+- **C→S 0x3053 [u8 mode]** resurrect request (DeadHandler reference):
+  - `mode1` = resurrect at bind/save point (town) — used after `DeadTimeoutSeconds`
+  - `mode 2` = resurrect at current spot (free; RSBot uses it for level <10 after5s)
+  - optional first step in RSBot: use revive scroll TypeID(3,3,13,6) — skipped (MVP)
+- Brain: on death log → after `deadDelay` (settings, default10s) send 0x3053
+  (mode by level) → retry every10s until hp returns → resume loop (walks back
+  to the training center via wander/move).
 
 ## Bot loop plan (BotBrain)
 - center = self position at start (or training x/y later), radius from TrainingConfig

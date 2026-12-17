@@ -68,7 +68,7 @@ const movement = (x, y, z) => {
   const p = pos(x, y);
   return cat(u16(p.region), f32(x), f32(z), f32(y), i16(0), u8(0), u8(0), u8(0), i16(0));
 };
-const state = () => cat(u8(0), u8(0), u8(0), u8(0), u8(0), f32(1), f32(1), f32(1), u8(0));
+const state = () => cat(u8(1), u8(0), u8(0), u8(0), u8(0), f32(1), f32(1), f32(1), u8(0)); // LifeState.Alive=1
 const bionic = (uid, x, y) => cat(u32(uid), movement(x, y), state());
 
 const charData = () => cat(
@@ -240,8 +240,18 @@ function handleC2S(opcode, body) {
   } else if (opcode === 0x704c && body.length >= 5) {
     potionsUsed += 1;
     events.push('potion'); console.log('[fake] potion used');
-    // heal back so the brain stops chugging
+    // heal back so the brain stops chugging, then die to exercise resurrect
     setTimeout(() => send(0x3057, cat(u32(SELF_ID), u16(0), u8(1), i32(760))), 400);
+    setTimeout(() => {
+      send(0x3057, cat(u32(SELF_ID), u16(0), u8(1), i32(0))); // killing blow
+      events.push('died');
+      console.log('[fake] player died (hp=0)');
+    }, 1400);
+  } else if (opcode === 0x3053 && body.length >= 1) {
+    // resurrect request — revive at bind point with hp restored
+    events.push('resurrect');
+    console.log('[fake] resurrect request, mode', body[0]);
+    setTimeout(() => send(0x3057, cat(u32(SELF_ID), u16(0), u8(3), i32(700), i32(500))), 300);
   }
 }
 

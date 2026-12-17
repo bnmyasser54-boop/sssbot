@@ -77,6 +77,18 @@ export function buildUseItem(slot: number, templateId: number): number[] {
   return [slot, ...u32(templateId)];
 }
 
+export const OP_RESURRECT = 0x3053;
+
+/**
+ * 0x3053 resurrect request (C→S, from DeadHandler reference):
+ *   mode1 = resurrect at bind/save point (town)
+ *   mode2 = resurrect at current spot (free, used for level <10)
+ * Payload: [u8 mode]. Only accepted while actually dead.
+ */
+export function buildResurrect(mode: 1 | 2): number[] {
+  return [mode];
+}
+
 /** 0x70A7 berzerk toggle: [u8 on] */
 export function buildBerzerk(on: boolean): number[] {
   return [on ? 1 : 0];
