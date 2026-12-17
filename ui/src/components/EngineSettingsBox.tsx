@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { FolderOpen } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { useHub } from '../store/hub';
-import { Button, Field, GroupBox, TextInput } from './ui';
+import { Button, Checkbox, Field, GroupBox, TextInput } from './ui';
 
 /** True when running inside the Tauri desktop shell (not plain browser dev). */
 const isTauri =
@@ -17,13 +17,23 @@ export function EngineSettingsBox({ className }: { className?: string }) {
   const { state, actions } = useHub();
   const cfg = state.config;
   const [gamePath, setGamePath] = useState(cfg?.gamePath ?? '');
+  const [plain, setPlain] = useState(cfg?.launchMode === 'plain');
+  const [noHooks, setNoHooks] = useState(cfg?.noHooks === true);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (cfg) setGamePath(cfg.gamePath);
+    if (cfg) {
+      setGamePath(cfg.gamePath);
+      setPlain(cfg.launchMode === 'plain');
+      setNoHooks(cfg.noHooks === true);
+    }
   }, [cfg]);
 
-  const dirty = cfg !== null && cfg.gamePath !== gamePath.trim();
+  const dirty =
+    cfg !== null &&
+    (cfg.gamePath !== gamePath.trim() ||
+      (cfg.launchMode === 'plain') !== plain ||
+      (cfg.noHooks === true) !== noHooks);
 
   const browse = async () => {
     try {
@@ -64,7 +74,21 @@ export function EngineSettingsBox({ className }: { className?: string }) {
         </Field>
       </div>
       <div className="mt-3 flex items-center justify-between gap-3">
-        <p className="text-[11.5px] leading-4 text-faint">
+        <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1">
+          <Checkbox
+            checked={plain}
+            onChange={setPlain}
+            label="Plain launch (diagnostic)"
+            hint="Open the game with no injection — proves the client itself loads"
+          />
+          <Checkbox
+            checked={noHooks}
+            onChange={setNoHooks}
+            label="DLL without hooks (diagnostic)"
+            hint="Inject and connect, but never patch winsock — isolates hook side-effects"
+          />
+        </div>
+        <p className="mt-2 text-[11.5px] leading-4 text-faint">
           Start any account after saving — the engine opens the client, injects
           silkroad_inject.dll and follows the login until the character enters the world.
         </p>
@@ -77,6 +101,8 @@ export function EngineSettingsBox({ className }: { className?: string }) {
             actions.saveConfig({
               mode: 'injected',
               gamePath: gamePath.trim(),
+              launchMode: plain ? 'plain' : 'inject',
+              noHooks,
             });
             actions.toast('Engine settings saved', 'success');
             setTimeout(() => setSaving(false), 400);

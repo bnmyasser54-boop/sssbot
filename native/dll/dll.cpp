@@ -457,11 +457,21 @@ DWORD WINAPI WorkerThread(LPVOID) {
         PipeSend(MSG_HELLO, &pid, sizeof(pid));
         StatusLine("pipe connected + HELLO sent");
 
-        // Hooks go in LATE: patching the IAT while the game's loader is
-        // still resolving imports (first few hundred ms) stalled the
-        // loading screen. The game's first network use comes after loading.
-        Sleep(3000);
-        InstallHooks();
+        // Diagnostic SILKHUB_NO_HOOKS=1: connect the pipe but never touch
+        // the game's IAT — isolates hooks vs injection as the stall cause.
+        char noHooksBuf[8] = {};
+        const bool noHooks =
+            GetEnvironmentVariableA("SILKHUB_NO_HOOKS", noHooksBuf, sizeof(noHooksBuf)) > 0 &&
+            noHooksBuf[0] == '1';
+        if (noHooks) {
+            StatusLine("hooks skipped (SILKHUB_NO_HOOKS=1)");
+        } else {
+            // Hooks go in LATE: patching the IAT while the game's loader is
+            // still resolving imports (first few hundred ms) stalled the
+            // loading screen. The game's first network use comes after loading.
+            Sleep(3000);
+            InstallHooks();
+        }
 
         std::vector<uint8_t> payload;
         while (InterlockedCompareExchange(&g_running, 1, 1) == 1) {

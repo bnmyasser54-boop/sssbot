@@ -64,6 +64,10 @@ export type EngineConfig = {
   gamePath: string;
   /** Optional override for injector.exe (defaults to next to the engine). */
   injectorPath: string;
+  /** Diagnostic: 'plain' launches the game without any injection. */
+  launchMode?: 'inject' | 'plain';
+  /** Diagnostic: load silkroad_inject.dll but skip the winsock hooks. */
+  noHooks?: boolean;
 };
 
 export type ClientMsg =

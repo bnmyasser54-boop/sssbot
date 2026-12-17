@@ -143,6 +143,29 @@ export class InjectedSession {
     const gen = ++this.generation;
     const alive = () => gen === this.generation && !this.killed;
 
+    // Diagnostic plain launch: no injector, no DLL — isolates whether the
+    // injection path itself stalls the loading screen.
+    if (loadConfig().launchMode === 'plain') {
+      this.onLog('warn', 'Plain launch (no injection) — diagnostic mode: no auto-login, no brain');
+      try {
+        const child = spawn(cfg.gamePath, [], { cwd: path.dirname(cfg.gamePath), stdio: 'ignore' });
+        child.on('error', (err) => this.fail(`Plain launch failed: ${err.message}`));
+        child.on('exit', (code) => {
+          if (!alive()) return;
+          this.pid = undefined;
+          this.onLog('warn', `Game process exited (code ${code ?? '?'})`);
+        });
+        if (child.pid !== undefined) {
+          this.pid = child.pid;
+          this.onLog('info', `Plain game process started (pid ${child.pid})`);
+          this.setState('connecting');
+        }
+      } catch (err) {
+        this.fail(err instanceof Error ? err.message : String(err));
+      }
+      return;
+    }
+
     void this.hub
       .ensureListening()
       .then(() => {
@@ -536,7 +559,9 @@ function defaultLaunch(
     console.log(`[launch] spawning ${exe}${exeStat} pipe=${pipePath}`);
     // Pipe name travels via argv (bulletproof); env passed as a FRESH object
     // — never rely on mutated process.env in bun/Windows child spawning.
-    const child = spawn(exe, [gamePath, `--pipe=${pipePath}`], {
+    const args = [gamePath, `--pipe=${pipePath}`];
+    if (loadConfig().noHooks) args.push('--no-hooks');
+    const child = spawn(exe, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, SILKHUB_PIPE: pipePath },
     });

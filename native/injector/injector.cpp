@@ -56,10 +56,12 @@ int main(int argc, char** argv) {
     // --pipe=<name> carries the engine's pipe name (bulletproof); it is NOT
     // forwarded to the game. Env is only a fallback.
     std::string pipeArg;
+    bool noHooks = false;
     std::vector<char*> fwd;  // game command line: exe + real game args
     for (int i = 1; i < argc; ++i) {
         const char* a = argv[i];
         if (std::strncmp(a, "--pipe=", 7) == 0 && a[7] != '\0') pipeArg = a + 7;
+        else if (std::strcmp(a, "--no-hooks") == 0) noHooks = true;
         else fwd.push_back(argv[i]);
     }
     const char* envPipe = pipeArg.empty() ? std::getenv("SILKHUB_PIPE") : pipeArg.c_str();
@@ -69,6 +71,7 @@ int main(int argc, char** argv) {
     // Native Win32 env set — the game (and the DLL inside it) inherit this
     // reliably regardless of how the engine spawned us.
     SetEnvironmentVariableA("SILKHUB_PIPE", pipeName.c_str());
+    if (noHooks) SetEnvironmentVariableA("SILKHUB_NO_HOOKS", "1");
     if (!WaitNamedPipeA(pipeName.c_str(), 3000)) {
         std::printf("ERR engine pipe not listening: %s (win32=%lu)\n", pipeName.c_str(), GetLastError());
         return 3;

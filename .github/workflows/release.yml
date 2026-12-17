@@ -40,7 +40,15 @@ jobs:
         run: bun install
 
       - name: Compile engine to engine.exe
-        run: bun build ./engine/src/index.ts --compile --outfile engine.exe
+        run: bun build ./engine/src/index.ts --compile --minimal --minify --outfile engine.exe
+
+      # Prove the compiled (--minimal) engine can still do a Windows named-pipe
+      # roundtrip — the whole injection pipeline depends on it.
+      - name: Smoke-test compiled engine (named pipe)
+        shell: pwsh
+        run: |
+          .\engine.exe --pipe-smoke
+          if ($LASTEXITCODE -ne 0) { throw "engine pipe smoke failed ($LASTEXITCODE)" }
 
       # engine.exe is ~100 MB (bun runtime) — compress it with xz so the
       # release download stays small; the app extracts it on first run.
@@ -51,7 +59,7 @@ jobs:
           SEVENZ="${ProgramFiles:-}/7-Zip/7z.exe"
           if [ ! -f "$SEVENZ" ]; then SEVENZ="C:/Program Files/7-Zip/7z.exe"; fi
           if [ ! -f "$SEVENZ" ]; then echo "::error::7-Zip not found on runner"; exit 1; fi
-          "$SEVENZ" a -txz -mx=6 engine.exe.xz engine.exe
+          "$SEVENZ" a -txz -mx=9 engine.exe.xz engine.exe
           rm engine.exe
           ls -la engine.exe.xz
 

@@ -6,6 +6,8 @@ export const DEFAULT_CONFIG: EngineConfig = {
   mode: 'injected',
   gamePath: '',
   injectorPath: '',
+  launchMode: 'inject',
+  noHooks: false,
 };
 
 /** Engine configuration — persisted to data/config.json (never in git). */
@@ -17,6 +19,8 @@ export function loadConfig(): EngineConfig {
         mode: raw.mode === 'demo' ? 'demo' : 'injected',
         gamePath: typeof raw.gamePath === 'string' ? raw.gamePath : '',
         injectorPath: typeof raw.injectorPath === 'string' ? raw.injectorPath : '',
+        launchMode: raw.launchMode === 'plain' ? 'plain' : 'inject',
+        noHooks: raw.noHooks === true,
       };
     }
   } catch (err) {
