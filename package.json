@@ -1,0 +1,16 @@
+{
+  "name": "silkroad-hub",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Modern multi-account Silkroad Online bot hub (Tauri + React + TS)",
+  "workspaces": [
+    "ui",
+    "engine"
+  ],
+  "scripts": {
+    "dev:ui": "npm run dev -w ui",
+    "dev:engine": "npm run dev -w engine",
+    "build:ui": "npm run build -w ui",
+    "typecheck": "npm run typecheck -w ui && npm run typecheck -w engine"
+  }
+}
