@@ -4,3 +4,5 @@ engine/data/
 *.log
 .DS_Store
 src-tauri/target/
+google_drive/
+ref-design/

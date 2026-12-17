@@ -1,36 +1,34 @@
-import { cls } from '../lib/format';
-import { useStore } from '../state/store';
+import { activeAccount, useHub } from '../store/hub';
+import { BOT_VERSION } from '../data/mock';
+import { accountStatus, inGame } from '../lib/hub';
+import { cx } from './ui';
 
 export function StatusBar() {
-  const conn = useStore((s) => s.conn);
-  const demo = useStore((s) => s.demo);
-  const engineVersion = useStore((s) => s.engineVersion);
-  const order = useStore((s) => s.order);
-  const accounts = useStore((s) => s.accounts);
+  const { state } = useHub();
+  const account = activeAccount(state);
+  const status = account ? accountStatus(account) : null;
+  const inGameCount = state.accounts.filter(inGame).length;
+  const running = state.accounts.filter((a) => a.bot === 'running').length;
 
-  const list = order.map((id) => accounts[id]).filter(Boolean);
-  const running = list.filter((a) => a.state !== 'stopped' && a.state !== 'error').length;
-
-  const connLabel =
-    conn === 'online' ? 'Engine connected' : conn === 'offline' ? 'Engine offline — retrying…' : 'Connecting to engine…';
+  const text = account
+    ? account.connection === 'offline'
+      ? `Not in game - ${accountLabel(account)} is offline`
+      : account.activity
+    : `Hub ready - ${state.accounts.length} accounts, ${inGameCount} in game, ${running} bot${running === 1 ? '' : 's'} running`;
 
   return (
-    <footer className="statusbar">
-      <span className={cls('status-item', `conn-${conn}`)}>
-        <i className={cls('dot', conn === 'online' ? 's-live' : conn === 'offline' ? 's-error' : 's-busy')} />
-        {connLabel}
-      </span>
-      {demo && (
-        <span className="chip chip-warn" title="Sessions are simulated until the injection transport lands (Phase 2)">
-          DEMO ENGINE
-        </span>
-      )}
-      <span className="status-item">
-        {running}/{list.length} running
-      </span>
-      <span className="status-spacer" />
-      {engineVersion && <span className="status-item dim">engine {engineVersion}</span>}
-      <span className="status-item dim">Silkroad Hub · Phase 1</span>
+    <footer className="flex h-7 shrink-0 items-center gap-3 border-t border-line bg-chrome px-3 text-[12px] text-muted">
+      <span className={cx('h-1.5 w-1.5 shrink-0 rounded-full', status ? status.dot : 'bg-ok', running > 0 && 'animate-pulse-soft')} />
+      <span className="min-w-0 truncate">{text}</span>
+      <div className="ml-auto flex shrink-0 items-center gap-4">
+        <span className="hidden sm:inline">Profile: Default</span>
+        <span className="hidden md:inline">Client: Vietnam (vSRO 188)</span>
+        <span className="font-mono text-faint">Bot core v{BOT_VERSION}</span>
+      </div>
     </footer>
   );
+}
+
+function accountLabel(account: NonNullable<ReturnType<typeof activeAccount>>) {
+  return account.username || 'New account';
 }

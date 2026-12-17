@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type {
   Account,
   ClientMsg,
@@ -12,8 +11,9 @@ import type {
 import { MockSession } from './MockSession.js';
 
 const ENGINE_VERSION = '0.1.0-phase1';
-const DATA_DIR = process.env.ENGINE_DATA_DIR
-  ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data');
+// cwd-based so the compiled engine (spawned next to its exe) keeps data
+// beside itself, while `npm run dev -w engine` keeps it in engine/data.
+const DATA_DIR = process.env.ENGINE_DATA_DIR ?? path.join(process.cwd(), 'data');
 const ACCOUNTS_FILE = path.join(DATA_DIR, 'accounts.json');
 const LOG_CAP = 500;
 

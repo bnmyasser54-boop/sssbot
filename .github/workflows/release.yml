@@ -1,0 +1,72 @@
+name: Release
+
+# Builds the portable Windows app and attaches it to a GitHub Release when a
+# v* tag is pushed. Repo storage stays clean: binaries live on the release,
+# never in git.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Build Windows portable app
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies (npm)
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build UI
+        run: npm run build:ui
+
+      # The engine is compiled to a single portable exe — end users do not
+      # need Node.js installed.
+      - name: Install dependencies (bun)
+        run: bun install
+
+      - name: Compile engine to engine.exe
+        run: bun build ./engine/src/index.ts --compile --outfile engine.exe --target x86_64-pc-windows-msvc
+
+      # Desktop shell (Tauri). bundle.active is false in tauri.conf.json, so
+      # this produces the raw executable without installer/icon packaging.
+      - name: Build Tauri shell
+        run: bunx @tauri-apps/cli@2 build
+
+      - name: Assemble portable package
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          OUT="Silkroad-Hub-${TAG}-win64"
+          mkdir -p "$OUT"
+          cp "src-tauri/target/release/silkroad-hub.exe" "$OUT/SilkroadHub.exe"
+          cp engine.exe "$OUT/engine.exe"
+          cp README.md "$OUT/README.md"
+          7z a "${OUT}.zip" "./${OUT}/*" >/dev/null
+          echo "ASSET=${OUT}.zip" >> "$GITHUB_ENV"
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+          else
+            gh release create "$TAG" "$ASSET" --generate-notes --title "$TAG"
+          fi

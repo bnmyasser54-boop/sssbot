@@ -1,7 +1,9 @@
 import type { ClientMsg, ServerMsg } from '@shared/protocol';
 import { ENGINE_DEFAULT_PORT, ENGINE_WS_PATH } from '@shared/protocol';
-import { useStore } from '../state/store';
 
+type Listener = (msg: ServerMsg) => void;
+
+const listeners = new Set<Listener>();
 let socket: WebSocket | null = null;
 let retries = 0;
 let started = false;
@@ -17,28 +19,21 @@ function resolveUrl(): string {
   return `${proto}//${window.location.host}${ENGINE_WS_PATH}`;
 }
 
+/** Subscribe to engine messages. Returns an unsubscribe function. */
+export function onEngineMessage(cb: Listener): () => void {
+  listeners.add(cb);
+  return () => {
+    listeners.delete(cb);
+  };
+}
+
 function dispatch(msg: ServerMsg): void {
-  const s = useStore.getState();
-  switch (msg.type) {
-    case 'hello.ok':
-      s.hydrate(msg);
-      break;
-    case 'account.added':
-    case 'account.updated':
-      s.upsertAccount(msg.account);
-      break;
-    case 'account.removed':
-      s.removeAccountLocal(msg.id);
-      break;
-    case 'account.log':
-      s.pushLog(msg.id, msg.entry);
-      break;
-    case 'logs.cleared':
-      s.clearLogsLocal(msg.id);
-      break;
-    case 'error':
-      console.warn('[engine]', msg.message);
-      break;
+  for (const cb of listeners) {
+    try {
+      cb(msg);
+    } catch (err) {
+      console.error('[ws] listener error', err);
+    }
   }
 }
 
@@ -49,10 +44,9 @@ export function connectEngine(): void {
 }
 
 function open(): void {
-  const url = resolveUrl();
   let ws: WebSocket;
   try {
-    ws = new WebSocket(url);
+    ws = new WebSocket(resolveUrl());
   } catch {
     scheduleReconnect();
     return;
@@ -61,7 +55,6 @@ function open(): void {
 
   ws.onopen = () => {
     retries = 0;
-    useStore.getState().setConn('connecting');
     ws.send(JSON.stringify({ type: 'hello' } satisfies ClientMsg));
   };
 
@@ -78,16 +71,13 @@ function open(): void {
     scheduleReconnect();
   };
 
-  ws.onerror = () => {
-    ws.close();
-  };
+  ws.onerror = () => ws.close();
 }
 
 function scheduleReconnect(): void {
-  const s = useStore.getState();
   const first = retries === 0;
   retries += 1;
-  s.setConn(first ? 'offline' : 'connecting');
+  if (first) dispatch({ type: 'error', message: 'Engine connection lost — retrying…' });
   const delay = Math.min(500 + retries * 700, 5000);
   setTimeout(open, delay);
 }
