@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { Account, LogLevel } from '../../../shared/protocol.js';
 import { loadConfig } from '../config.js';
@@ -131,9 +132,12 @@ export class InjectedSession {
 
     void this.hub
       .ensureListening()
-      .then(() => this.launch(cfg.gamePath, cfg.injectorPath, (code) => {
-        if (alive()) this.onInjectorExit(code);
-      }))
+      .then(() => {
+        this.onLog('info', `pipe hub listening (${this.hub.pipePath})`);
+        return this.launch(cfg.gamePath, cfg.injectorPath, (code) => {
+          if (alive()) this.onInjectorExit(code);
+        });
+      })
       .then((pid) => {
         if (!alive()) {
           // session was stopped while the injector was running — clean up
@@ -155,7 +159,19 @@ export class InjectedSession {
 
         this.attachTimer = setTimeout(() => {
           if (alive() && (this.account.state === 'connecting' || this.account.state === 'launching')) {
-            this.fail('Injected DLL did not connect — check silkroad_inject.dll is next to injector.exe');
+            // Kill the game so a stuck splash screen never holds the
+            // single-instance mutex, and surface the DLL's own trail.
+            const stuckPid = this.pid;
+            this.pid = undefined;
+            if (stuckPid !== undefined) {
+              this.killProc(stuckPid);
+              this.onLog('warn', `game process ${stuckPid} terminated (DLL never connected)`);
+            }
+            const trail = readDllStatusTrail();
+            this.fail(
+              'Injected DLL did not connect — check silkroad_inject.dll is next to injector.exe'
+              + (trail ? `\nDLL trail: ${trail}` : ''),
+            );
           }
         }, ATTACH_TIMEOUT_MS);
       })
@@ -314,6 +330,19 @@ export class InjectedSession {
 
 /* --------------------------- default deps (win) -------------------------- */
 
+/** tail of the DLL's %TEMP% diagnostic trail (empty when absent) */
+function readDllStatusTrail(): string {
+  try {
+    const file = path.join(os.tmpdir(), 'silkroad-hub-dll.log');
+    if (!fs.existsSync(file)) return '';
+    const text = fs.readFileSync(file, 'utf8').trim();
+    const lines = text.split(/\r?\n/).filter(Boolean);
+    return lines.slice(-6).join(' | ');
+  } catch {
+    return '';
+  }
+}
+
 function defaultLaunch(
   gamePath: string,
   injectorPath: string,
@@ -336,11 +365,15 @@ function defaultLaunch(
 
     child.stdout?.on('data', (chunk: Buffer) => {
       out += chunk.toString('utf8');
-      for (const line of out.split(/\r?\n/)) {
+      const lines = out.split(/\r?\n/);
+      out = lines.pop() ?? ''; // keep the trailing partial line
+      for (const line of lines) {
         const m = /^PID=(\d+)$/.exec(line.trim());
         if (m && !resolved) {
           resolved = true;
           resolve(Number(m[1]));
+        } else if (line.trim()) {
+          console.log(`[injector] ${line.trim()}`);
         }
       }
     });

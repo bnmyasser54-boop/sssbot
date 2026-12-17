@@ -48,7 +48,7 @@ export class PipeHub {
   private readonly pending = new Map<number, net.Socket>(); // HELLO'd before the session registered
   private listening = false;
 
-  constructor(private readonly pipePath: string = defaultPipePath()) {}
+  constructor(readonly pipePath: string = defaultPipePath()) {}
 
   /** Start listening (idempotent). Windows named pipe / unix socket fallback. */
   ensureListening(): Promise<void> {

@@ -50,6 +50,12 @@ int main(int argc, char** argv) {
         return 2;
     }
 
+    // Pre-flight: the engine must already be listening on our pipe.
+    if (!WaitNamedPipeA("\\\\.\\pipe\\silkroad-hub", 3000)) {
+        std::printf("ERR engine pipe not listening (win32=%lu)\n", GetLastError());
+        return 3;
+    }
+
     // Command line: every argument quoted, exe included (argv[0] semantics).
     std::string cl;
     for (int i = 1; i < argc; ++i) {
@@ -65,8 +71,15 @@ int main(int argc, char** argv) {
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
 
+    // The game MUST run with its own folder as the working directory —
+    // it loads media.pk2/data with relative paths and hangs on the splash
+    // screen otherwise.
+    std::string gamePath = argv[1];
+    auto gpos = gamePath.find_last_of("\\/");
+    std::string gameDir = gpos == std::string::npos ? std::string(".") : gamePath.substr(0, gpos);
+
     if (!CreateProcessA(argv[1], clBuf.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED,
-                        nullptr, nullptr, &si, &pi)) {
+                        nullptr, gameDir.c_str(), &si, &pi)) {
         Fail("CreateProcessA", GetLastError(), 0);
     }
 

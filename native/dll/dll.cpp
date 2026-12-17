@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -31,6 +32,23 @@
 namespace {
 
 constexpr const char* kPipeName = "\\\\.\\pipe\\silkroad-hub";
+
+// Diagnostic trail in %TEMP% — the engine surfaces its tail on attach timeout
+// so a broken pipe/hook shows exactly where the DLL stopped.
+void StatusLine(const char* msg) {
+    char dir[MAX_PATH] = {};
+    if (GetTempPathA(MAX_PATH, dir) == 0) return;
+    const std::string path = std::string(dir) + "silkroad-hub-dll.log";
+    HANDLE h = CreateFileA(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
+                           OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    char line[224];
+    const int n = std::snprintf(line, sizeof(line), "[t+%lus] %s\r\n",
+                                static_cast<unsigned long>(GetTickCount() / 1000), msg);
+    DWORD written = 0;
+    if (n > 0) WriteFile(h, line, static_cast<DWORD>(n), &written, nullptr);
+    CloseHandle(h);
+}
 
 constexpr uint8_t MSG_HELLO = 1;
 constexpr uint8_t MSG_C2S = 2;
@@ -331,7 +349,9 @@ void InstallHooks() {
             ++patched;
         }
     }
-    (void)patched;
+    char hookMsg[64];
+    std::snprintf(hookMsg, sizeof(hookMsg), "hooks patched %d/%d", patched, (int)(sizeof(specs) / sizeof(specs[0])));
+    StatusLine(hookMsg);
 }
 
 /* ------------------------------ worker ---------------------------------- */
@@ -352,13 +372,21 @@ void HandleCommand(uint8_t type, const std::vector<uint8_t>& payload) {
 }
 
 DWORD WINAPI WorkerThread(LPVOID) {
+    StatusLine("worker started");
     // Let the process finish loading before touching its IAT.
     Sleep(250);
     InstallHooks();
 
+    unsigned attempt = 0;
     while (InterlockedCompareExchange(&g_running, 1, 1) == 1) {
         HANDLE pipe = CreateFileA(kPipeName, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
         if (pipe == INVALID_HANDLE_VALUE) {
+            ++attempt;
+            if (attempt % 15 == 1) {  // every ~6s
+                char m[80];
+                std::snprintf(m, sizeof(m), "pipe connect retry #%u (win32=%lu)", attempt, GetLastError());
+                StatusLine(m);
+            }
             Sleep(400);
             continue;
         }
@@ -371,6 +399,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
 
         const uint32_t pid = GetCurrentProcessId();
         PipeSend(MSG_HELLO, &pid, sizeof(pid));
+        StatusLine("pipe connected + HELLO sent");
 
         std::vector<uint8_t> payload;
         while (InterlockedCompareExchange(&g_running, 1, 1) == 1) {

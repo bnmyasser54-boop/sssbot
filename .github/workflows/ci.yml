@@ -53,3 +53,16 @@ jobs:
             native/dist/injector.exe
           retention-days: 7
           if-no-files-found: error
+
+  # The engine (bun-compiled) listens on a Windows named pipe and the DLL
+  # connects to it — validate Bun's net on a real named pipe before release.
+  pipe-win:
+    name: Windows named-pipe smoke (bun)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Named-pipe roundtrip (engine <-> DLL transport)
+        run: bun run engine/scripts/pipe-smoke.ts

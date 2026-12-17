@@ -76,13 +76,37 @@ fn main() {
             });
 
             if engine.exists() {
-                match Command::new(&engine)
-                    .current_dir(&exe_dir)
+                // Capture engine console output into data/engine.log (append,
+                // trimmed when it grows past 5 MB) — the UI only sees account
+                // logs, so this file is the debugging trail.
+                let data_dir = exe_dir.join("data");
+                let _ = std::fs::create_dir_all(&data_dir);
+                let log_path = data_dir.join("engine.log");
+                if let Ok(meta) = std::fs::metadata(&log_path) {
+                    if meta.len() > 5 * 1024 * 1024 {
+                        let _ = std::fs::remove_file(&log_path);
+                    }
+                }
+                let log_out = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&log_path)
+                    .ok();
+                let log_err = log_out.as_ref().and_then(|f| f.try_clone().ok());
+
+                let mut cmd = Command::new(&engine);
+                cmd.current_dir(&exe_dir)
                     // Keep account data beside the portable app.
-                    .env("ENGINE_DATA_DIR", exe_dir.join("data"))
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
+                    .env("ENGINE_DATA_DIR", exe_dir.join("data"));
+                match (log_out, log_err) {
+                    (Some(out), Some(err)) => {
+                        cmd.stdout(out).stderr(err);
+                    }
+                    _ => {
+                        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+                    }
+                }
+                match cmd.spawn()
                 {
                     Ok(child) => {
                         app.manage(EngineHandle(Mutex::new(Some(child))));
