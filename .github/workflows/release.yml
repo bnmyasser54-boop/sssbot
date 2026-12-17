@@ -57,7 +57,7 @@ jobs:
             echo "::group::Tauri build log (tail)"
             tail -n 120 tauri-build.log || true
             echo "::endgroup::"
-            grep -iE 'error(\[|:| )' tauri-build.log | tail -n 25 | while IFS= read -r line; do
+            grep -iE 'error(\[|:| )|panicked|not found|no such|cannot find|missing' tauri-build.log | tail -n 30 | while IFS= read -r line; do
               echo "::error::${line}"
             done || true
             {
