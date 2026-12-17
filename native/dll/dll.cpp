@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -372,14 +373,22 @@ void HandleCommand(uint8_t type, const std::vector<uint8_t>& payload) {
 }
 
 DWORD WINAPI WorkerThread(LPVOID) {
-    StatusLine("worker started");
+    // The engine publishes a per-process pipe name via SILKHUB_PIPE so a
+    // stale session can never hijack this connection (fallback: fixed name).
+    const char* envPipe = std::getenv("SILKHUB_PIPE");
+    const std::string pipeName = (envPipe && envPipe[0]) ? envPipe : kPipeName;
+    {
+        char m[160];
+        std::snprintf(m, sizeof(m), "worker started (pipe=%s)", pipeName.c_str());
+        StatusLine(m);
+    }
     // Let the process finish loading before touching its IAT.
     Sleep(250);
     InstallHooks();
 
     unsigned attempt = 0;
     while (InterlockedCompareExchange(&g_running, 1, 1) == 1) {
-        HANDLE pipe = CreateFileA(kPipeName, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        HANDLE pipe = CreateFileA(pipeName.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
         if (pipe == INVALID_HANDLE_VALUE) {
             ++attempt;
             if (attempt % 15 == 1) {  // every ~6s

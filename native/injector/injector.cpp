@@ -9,6 +9,9 @@
 // DLL path: env SILKHUB_DLL, else silkroad_inject.dll next to this exe.
 
 #include <windows.h>
+#include <tlhelp32.h>
+#include <cstring>
+#include <cstdlib>
 
 #include <cstdio>
 #include <string>
@@ -50,9 +53,11 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    // Pre-flight: the engine must already be listening on our pipe.
-    if (!WaitNamedPipeA("\\\\.\\pipe\\silkroad-hub", 3000)) {
-        std::printf("ERR engine pipe not listening (win32=%lu)\n", GetLastError());
+    // The engine publishes its per-process pipe name via SILKHUB_PIPE.
+    const char* envPipe = std::getenv("SILKHUB_PIPE");
+    const std::string pipeName = (envPipe && envPipe[0]) ? envPipe : "\\\\.\\pipe\\silkroad-hub";
+    if (!WaitNamedPipeA(pipeName.c_str(), 3000)) {
+        std::printf("ERR engine pipe not listening: %s (win32=%lu)\n", pipeName.c_str(), GetLastError());
         return 3;
     }
 
@@ -77,6 +82,30 @@ int main(int argc, char** argv) {
     std::string gamePath = argv[1];
     auto gpos = gamePath.find_last_of("\\/");
     std::string gameDir = gpos == std::string::npos ? std::string(".") : gamePath.substr(0, gpos);
+
+    // A previous run's game (crash / failed attach) can hold the client's
+    // single-instance mutex and make every new launch silently show nothing.
+    {
+        const char* base = (gpos == std::string::npos) ? argv[1] : argv[1] + gpos + 1;
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap != INVALID_HANDLE_VALUE) {
+            PROCESSENTRY32 pe{};
+            pe.dwSize = sizeof(pe);
+            while (Process32First(snap, &pe)) {
+                if (pe.th32ProcessID != GetCurrentProcessId() &&
+                    _stricmp(pe.szExeFile, base) == 0) {
+                    HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, pe.th32ProcessID);
+                    if (h) {
+                        TerminateProcess(h, 1);
+                        CloseHandle(h);
+                        std::printf("KILLED stale %s pid=%lu\n", pe.szExeFile,
+                                    static_cast<unsigned long>(pe.th32ProcessID));
+                    }
+                }
+            }
+            CloseHandle(snap);
+        }
+    }
 
     if (!CreateProcessA(argv[1], clBuf.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED,
                         nullptr, gameDir.c_str(), &si, &pi)) {

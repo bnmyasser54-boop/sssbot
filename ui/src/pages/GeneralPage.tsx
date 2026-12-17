@@ -231,8 +231,9 @@ function SettingsGrid({ account, dimmed }: { account: Account; dimmed?: boolean 
               size="sm"
               icon={<Monitor size={13} />}
               onClick={() => {
-                actions.log(account.id, 'normal', 'Client started: sro_client.exe (' + account.client + ')');
-                actions.toast('Silkroad client launched for ' + (account.username || 'account'), 'success');
+                // Real launch: engine starts injector.exe → game + DLL attach.
+                actions.startBot(account.id);
+                actions.toast('Starting Silkroad client for ' + (account.username || 'account') + '…', 'info');
               }}
             >
               Start Client

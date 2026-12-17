@@ -28,9 +28,15 @@ export interface PipeSessionHandlers {
 
 export function defaultPipePath(): string {
   if (process.env.SILKHUB_PIPE) return process.env.SILKHUB_PIPE;
-  return process.platform === 'win32'
-    ? '\\\\.\\pipe\\silkroad-hub'
-    : path.join(os.tmpdir(), 'silkroad-hub.sock');
+  // Unique per engine process: Windows pipe names are machine-global, so a
+  // stale engine or a stale game's DLL from a previous run must never be
+  // able to hijack (or steal) this session's connection. The env var is
+  // self-assigned here so the injector → game → DLL chain inherits it.
+  const unique = process.platform === 'win32'
+    ? `\\\\.\\pipe\\silkroad-hub-${process.pid}`
+    : path.join(os.tmpdir(), `silkroad-hub-${process.pid}.sock`);
+  process.env.SILKHUB_PIPE = unique;
+  return unique;
 }
 
 export function encodeFrame(type: number, payload: Buffer = Buffer.alloc(0)): Buffer {
@@ -133,6 +139,7 @@ export class PipeHub {
           if (type !== MSG_HELLO || payload.length < 4) return fail();
           pid = payload.readUInt32LE(0);
           const waiter = this.waiters.get(pid);
+          console.log(`[engine] pipe HELLO: game pid ${pid} ${waiter ? '-> session attached' : '-> no session yet (held)'}`);
           if (waiter) this.bindSocket(pid, socket, waiter);
           else {
             // Session not registered yet — hold the socket briefly.
