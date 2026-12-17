@@ -1,3 +1,11 @@
+# Phase-3 protocol notes
+
+> **Status (2026-12-17):** Implemented & E2E-validated — `sro/world.ts` (parsers),
+> `sro/packets.ts` (builders), `sro/BotBrain.ts` (loop), `sro/pk2.ts` + `sro/refdata.ts`
+> (media.pk2 → refdata.json, auto-built next to the configured game client).
+> E2E: `e2e-pk2` (synthetic archive roundtrip), `e2e-demo` (settings sync),
+> `e2e-injected` (full brain scenario: charData → kill → loot → potion).
+
 # Phase 3 — SRO protocol reference (from OasisBot/RSBot source)
 
 Source: `Silkroad-Developer-Community/OasisBot` (repo id 1197494007, RSBot lives inside it).

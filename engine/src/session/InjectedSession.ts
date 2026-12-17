@@ -18,6 +18,8 @@ import {
 } from '../sro/stream.js';
 import { buildPacket } from '../sro/stream.js';
 import { World, type RefData, type RefObj } from '../sro/world.js';
+import { Pk2Reader } from '../sro/pk2.js';
+import { buildRefData, writeRefData } from '../sro/refdata.js';
 import { BotBrain, type BrainSettings } from '../sro/BotBrain.js';
 import {
   OP_MOVE, OP_SELECT, OP_ACTION, OP_USE_ITEM,
@@ -382,11 +384,36 @@ function defaultKill(pid: number): void {
   }
 }
 
-/** refdata.json (engine data dir) — populated by the pk2 loader / E2E. */
+/** locate media.pk2 next to the configured game client */
+function findMediaPk2(gamePath: string): string | null {
+  if (!gamePath) return null;
+  const gameDir = fs.existsSync(gamePath) && fs.statSync(gamePath).isDirectory()
+    ? gamePath
+    : path.dirname(gamePath);
+  for (const cand of ['media.pk2', path.join('media', 'media.pk2'), path.join('Media', 'media.pk2')]) {
+    const p = path.join(gameDir, cand);
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
+/** refdata.json (engine data dir) — auto-built from media.pk2 when missing. */
 function loadRefData(): RefData {
   try {
     const dir = process.env.ENGINE_DATA_DIR ?? 'data';
     const file = path.join(dir, 'refdata.json');
+    if (!fs.existsSync(file)) {
+      const pk2Path = findMediaPk2(loadConfig().gamePath);
+      if (pk2Path) {
+        console.log(`[engine] building refdata from ${pk2Path}…`);
+        const t0 = Date.now();
+        const reader = new Pk2Reader(pk2Path);
+        const built = buildRefData(reader);
+        reader.close();
+        writeRefData(built, file);
+        console.log(`[engine] refdata built in ${Date.now() - t0} ms`);
+      }
+    }
     if (fs.existsSync(file)) {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, RefObj>;
       const map = new Map<number, RefObj>();
@@ -394,7 +421,7 @@ function loadRefData(): RefData {
       console.log(`[engine] refdata: ${map.size} objects`);
       return { get: (id) => map.get(id) };
     }
-    console.warn('[engine] no refdata.json — character parse will fail until pk2 loader runs');
+    console.warn('[engine] no refdata.json and no media.pk2 found — character parse will fail');
   } catch (err) {
     console.error('[engine] refdata load failed:', err);
   }
