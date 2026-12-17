@@ -12,6 +12,9 @@ if (!dataDir) {
   process.exit(2);
 }
 fs.mkdirSync(dataDir, { recursive: true });
+// Fresh state each run — the tmp dir persists between local runs.
+fs.rmSync(path.join(dataDir, 'config.json'), { force: true });
+fs.rmSync(path.join(dataDir, 'accounts.json'), { force: true });
 
 const PORT = Number(process.env.TEST_PORT || 4791);
 const URL = `ws://127.0.0.1:${PORT}/engine`;
@@ -63,15 +66,15 @@ async function main() {
   // hello
   const hello = await next((m) => m.type === 'hello.ok', 5000, 'hello.ok');
   if (!Array.isArray(hello.accounts)) fail('hello.ok.accounts missing');
-  if (hello.config?.mode !== 'demo') fail('expected demo config');
-  console.log('   \u2713 hello.ok (demo, config present)');
+  if (hello.config?.mode !== 'injected') fail('expected injected default config');
+  console.log('   \u2713 hello.ok (injected default, config present)');
 
-  // config round-trip
+  // config round-trip: switch to demo mode explicitly
+  send({ type: 'config.set', patch: { mode: 'demo' } });
+  await next((m) => m.type === 'config' && m.config.mode === 'demo', 5000, 'config.set echo');
   send({ type: 'config.get' });
   const cfg = await next((m) => m.type === 'config', 5000, 'config');
   if (cfg.config.mode !== 'demo') fail('config.get mode');
-  send({ type: 'config.set', patch: { mode: 'demo' } });
-  await next((m) => m.type === 'config' && m.config.mode === 'demo', 5000, 'config.set echo');
   console.log('   \u2713 config.get / config.set');
 
   // add account

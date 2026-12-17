@@ -65,7 +65,7 @@ export const CLIENTS = [
   'Taiwan (Digeam)',
   'China (ICCGame)',
 ];
-export const BOT_VERSION = '0.1.0';
+export const BOT_VERSION = '0.3.6';
 
 export const DEGREES = Array.from({ length: 13 }, (_, i) => {
   const n = i + 1;

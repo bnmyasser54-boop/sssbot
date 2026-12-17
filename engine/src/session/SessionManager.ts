@@ -195,44 +195,28 @@ export class SessionManager {
           this.accounts.set(account.id, account);
           this.order.push(account.id);
         }
+        // Drop legacy demo accounts — they confused real runs (v0.3.6).
+        const before = this.order.length;
+        const kept = this.order.filter((id) => {
+          const a = this.accounts.get(id);
+          if (a && a.username.startsWith('demo.')) {
+            this.accounts.delete(id);
+            return false;
+          }
+          return true;
+        });
+        this.order.splice(0, this.order.length, ...kept);
+        if (this.order.length !== before) {
+          console.log(`[engine] purged ${before - this.order.length} demo account(s)`);
+          this.persist();
+        }
         console.log(`[engine] restored ${this.order.length} account(s) from ${ACCOUNTS_FILE}`);
         return;
       }
     } catch (err) {
       console.error('[engine] failed to load accounts.json:', err);
     }
-    this.seedDemo();
     this.persist();
-  }
-
-  private seedDemo(): void {
-    const demo = [
-      { name: 'Blade Master', username: 'demo.blade' },
-      { name: 'Warlock', username: 'demo.warlock' },
-    ];
-    for (const d of demo) {
-      const account: Account = {
-        id: randomUUID(),
-        name: d.name,
-        username: d.username,
-        server: 'Zenger Online',
-        state: 'stopped',
-        stats: {
-          charName: d.name.replace(/\s+/g, ''),
-          level: 42,
-          exp: 14_320,
-          expNeeded: 24_000,
-          gold: 1_284_900,
-          kills: 3_417,
-          uptimeSec: 0,
-          location: 'Constantinople',
-        },
-        createdAt: Date.now(),
-      };
-      this.accounts.set(account.id, account);
-      this.order.push(account.id);
-    }
-    console.log('[engine] seeded 2 demo accounts');
   }
 
   setSettings(id: string, patch: AccountSettings): void {

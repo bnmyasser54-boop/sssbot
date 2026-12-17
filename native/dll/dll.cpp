@@ -63,6 +63,7 @@ HANDLE g_pipe = INVALID_HANDLE_VALUE;
 CRITICAL_SECTION g_pipeCs;
 CRITICAL_SECTION g_mapCs;
 bool g_hooksInstalled = false;
+bool g_specPatched[8] = {};
 volatile LONG g_running = 1;
 SOCKET g_gameSocket = INVALID_SOCKET;
 
@@ -335,7 +336,8 @@ void InstallHooks() {
     DWORD count = needed / sizeof(HMODULE);
 
     int patched = 0;
-    for (const auto& spec : specs) {
+    for (size_t si = 0; si < sizeof(specs) / sizeof(specs[0]); ++si) {
+        const auto& spec = specs[si];
         bool done = false;
         for (DWORD m = 0; m < count && !done; ++m) {
             if (modules[m] == self) continue;
@@ -349,9 +351,16 @@ void InstallHooks() {
             done = true;
             ++patched;
         }
+        g_specPatched[si] = done;
     }
-    char hookMsg[64];
-    std::snprintf(hookMsg, sizeof(hookMsg), "hooks patched %d/%d", patched, (int)(sizeof(specs) / sizeof(specs[0])));
+    static const char* kNames[] = {"WSASend", "WSARecv", "send", "recv", "connect", "WSAConnect", "GQCS", "WSAGetOverlapped"};
+    std::string list;
+    for (size_t i = 0; i < sizeof(specs) / sizeof(specs[0]); ++i) {
+        list += kNames[i];
+        list += g_specPatched[i] ? "+ " : "- ";
+    }
+    char hookMsg[200];
+    std::snprintf(hookMsg, sizeof(hookMsg), "hooks %d/8: %s", patched, list.c_str());
     StatusLine(hookMsg);
 }
 
@@ -382,10 +391,6 @@ DWORD WINAPI WorkerThread(LPVOID) {
         std::snprintf(m, sizeof(m), "worker started (pipe=%s)", pipeName.c_str());
         StatusLine(m);
     }
-    // Let the process finish loading before touching its IAT.
-    Sleep(250);
-    InstallHooks();
-
     unsigned attempt = 0;
     while (InterlockedCompareExchange(&g_running, 1, 1) == 1) {
         HANDLE pipe = CreateFileA(pipeName.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
@@ -409,6 +414,12 @@ DWORD WINAPI WorkerThread(LPVOID) {
         const uint32_t pid = GetCurrentProcessId();
         PipeSend(MSG_HELLO, &pid, sizeof(pid));
         StatusLine("pipe connected + HELLO sent");
+
+        // Hooks go in LATE: patching the IAT while the game's loader is
+        // still resolving imports (first few hundred ms) stalled the
+        // loading screen. The game's first network use comes after loading.
+        Sleep(3000);
+        InstallHooks();
 
         std::vector<uint8_t> payload;
         while (InterlockedCompareExchange(&g_running, 1, 1) == 1) {

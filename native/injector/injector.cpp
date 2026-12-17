@@ -96,15 +96,19 @@ int main(int argc, char** argv) {
     auto gpos = gamePath.find_last_of("\\/");
     std::string gameDir = gpos == std::string::npos ? std::string(".") : gamePath.substr(0, gpos);
 
-    if (!CreateProcessA(argv[1], clBuf.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED,
+    // Start the game RUNNING (same as a manual double-click) and inject a
+    // moment later — pre-main suspended injection raced the game's loader
+    // and stalled the loading screen.
+    if (!CreateProcessA(argv[1], clBuf.data(), nullptr, nullptr, 0, 0,
                         nullptr, gameDir.c_str(), &si, &pi)) {
         Fail("CreateProcessA", GetLastError(), 0);
     }
 
-    // Announce the PID BEFORE injection: the DLL's pipe HELLO may arrive
-    // while the main thread is still suspended.
     std::printf("PID=%lu\n", pi.dwProcessId);
     std::fflush(stdout);
+
+    // Let CRT/loader init finish untouched before the remote LoadLibrary.
+    Sleep(800);
 
     const size_t dllLen = dll.size() + 1;
     LPVOID remote = VirtualAllocEx(pi.hProcess, nullptr, dllLen, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -141,12 +145,6 @@ int main(int argc, char** argv) {
     if (loadResult == 0) {  // LoadLibrary returned NULL in the target
         TerminateProcess(pi.hProcess, 1);
         Fail("LoadLibrary failed inside game process", 0, pi.dwProcessId);
-    }
-
-    if (ResumeThread(pi.hThread) == (DWORD)-1) {
-        DWORD err = GetLastError();
-        TerminateProcess(pi.hProcess, 1);
-        Fail("ResumeThread", err, pi.dwProcessId);
     }
 
     std::printf("OK\n");

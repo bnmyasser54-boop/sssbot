@@ -3,7 +3,7 @@ import type { EngineConfig } from '../../shared/protocol.js';
 import { CONFIG_FILE, DATA_DIR } from './paths.js';
 
 export const DEFAULT_CONFIG: EngineConfig = {
-  mode: 'demo',
+  mode: 'injected',
   gamePath: '',
   injectorPath: '',
 };
@@ -14,7 +14,7 @@ export function loadConfig(): EngineConfig {
     if (fs.existsSync(CONFIG_FILE)) {
       const raw = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) as Partial<EngineConfig>;
       return {
-        mode: raw.mode === 'injected' ? 'injected' : 'demo',
+        mode: raw.mode === 'demo' ? 'demo' : 'injected',
         gamePath: typeof raw.gamePath === 'string' ? raw.gamePath : '',
         injectorPath: typeof raw.injectorPath === 'string' ? raw.injectorPath : '',
       };
@@ -27,7 +27,7 @@ export function loadConfig(): EngineConfig {
 
 export function saveConfig(patch: Partial<EngineConfig>): EngineConfig {
   const next: EngineConfig = { ...loadConfig(), ...patch };
-  if (next.mode !== 'demo' && next.mode !== 'injected') next.mode = 'demo';
+  if (next.mode !== 'demo' && next.mode !== 'injected') next.mode = 'injected';
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     fs.writeFileSync(CONFIG_FILE, JSON.stringify(next, null, 2), 'utf8');
