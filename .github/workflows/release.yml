@@ -40,7 +40,7 @@ jobs:
         run: bun install
 
       - name: Compile engine to engine.exe
-        run: bun build ./engine/src/index.ts --compile --outfile engine.exe --target x86_64-pc-windows-msvc
+        run: bun build ./engine/src/index.ts --compile --outfile engine.exe
 
       # Desktop shell (Tauri). bundle.active is false in tauri.conf.json, so
       # this produces the raw executable without installer/icon packaging.
@@ -48,16 +48,20 @@ jobs:
         run: bunx @tauri-apps/cli@2 build
 
       - name: Assemble portable package
-        shell: bash
+        shell: pwsh
         run: |
-          TAG="${GITHUB_REF_NAME}"
-          OUT="Silkroad-Hub-${TAG}-win64"
-          mkdir -p "$OUT"
-          cp "src-tauri/target/release/silkroad-hub.exe" "$OUT/SilkroadHub.exe"
-          cp engine.exe "$OUT/engine.exe"
-          cp README.md "$OUT/README.md"
-          7z a "${OUT}.zip" "./${OUT}/*" >/dev/null
-          echo "ASSET=${OUT}.zip" >> "$GITHUB_ENV"
+          $tag = $env:GITHUB_REF_NAME
+          $out = "Silkroad-Hub-$tag-win64"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $exe = Get-ChildItem "src-tauri/target/release/*.exe" -File |
+            Where-Object { $_.Name -notmatch '^(deps|build|rustc)' } |
+            Select-Object -First 1
+          if (-not $exe) { throw "Tauri executable not found in target/release" }
+          Copy-Item $exe.FullName "$out/SilkroadHub.exe"
+          Copy-Item "engine.exe" "$out/engine.exe"
+          Copy-Item "README.md" "$out/README.md"
+          Compress-Archive -Path $out -DestinationPath "$out.zip" -Force
+          "ASSET=$out.zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Publish GitHub Release
         shell: bash
