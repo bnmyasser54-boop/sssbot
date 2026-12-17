@@ -10,9 +10,7 @@ struct EngineHandle(Mutex<Option<Child>>);
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
-            let exe_dir = app
-                .path()
-                .current_exe()?
+            let exe_dir = std::env::current_exe()?
                 .parent()
                 .map(|p| p.to_path_buf())
                 .unwrap_or_default();
