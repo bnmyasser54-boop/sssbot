@@ -20,6 +20,17 @@ export interface AccountStats {
   location: string;
 }
 
+export interface Threshold {
+  enabled: boolean;
+  value: number;
+}
+
+/** Per-account bot settings — UI (source of truth for editing) → engine (brain). */
+export interface AccountSettings {
+  training?: { x?: number; y?: number; radius?: number; region?: string };
+  protection?: { hpPotion?: Threshold; mpPotion?: Threshold; deadDelay?: number };
+}
+
 export interface Account {
   id: string;
   /** display name — also used as the tab title */
@@ -28,6 +39,7 @@ export interface Account {
   server: string;
   state: SessionState;
   stats: AccountStats;
+  settings?: AccountSettings;
   lastError?: string;
   createdAt: number;
 }
@@ -62,7 +74,8 @@ export type ClientMsg =
   | { type: 'hub.stopAll' }
   | { type: 'logs.clear'; id: string }
   | { type: 'config.get' }
-  | { type: 'config.set'; patch: Partial<EngineConfig> };
+  | { type: 'config.set'; patch: Partial<EngineConfig> }
+  | { type: 'account.settings'; id: string; settings: AccountSettings };
 
 /* ----------------------------- engine → client ---------------------------- */
 

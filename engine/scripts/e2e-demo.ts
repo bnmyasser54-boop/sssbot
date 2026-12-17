@@ -94,6 +94,13 @@ async function main() {
   await next((m) => m.type === 'account.updated' && m.account.id === id && m.account.state === 'ingame', 8000, 'ingame');
   console.log('   \u2713 ingame (demo lifecycle)');
 
+  // settings sync UI → engine (Training/Protection reach the brain)
+  send({ type: 'account.settings', id, settings: { training: { radius: 42 }, protection: { hpPotion: { enabled: true, value: 33 } } } });
+  await next((m) => m.type === 'account.updated' && m.account.id === id &&
+    m.account.settings?.training?.radius === 42 &&
+    m.account.settings?.protection?.hpPotion?.value === 33, 5000, 'account.settings');
+  console.log('   \u2713 account.settings (training+protection)');
+
   // stop
   send({ type: 'account.stop', id });
   await next((m) => m.type === 'account.updated' && m.account.id === id && m.account.state === 'stopped', 5000, 'stopped');

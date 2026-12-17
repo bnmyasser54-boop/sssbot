@@ -27,6 +27,15 @@ fs.writeFileSync(
   path.join(dataDir, 'config.json'),
   JSON.stringify({ mode: 'injected', gamePath: '/bin/sleep-fake', injectorPath: '' }),
 );
+// refdata for the brain/world parsers (normally produced by the pk2 loader)
+fs.writeFileSync(
+  path.join(dataDir, 'refdata.json'),
+  JSON.stringify({
+    20001: { id: 20001, type1: 1, type2: 2, type3: 1, type4: 1, codeName: 'MOB_SCORPION_01', objName: 'Scorpion' },
+    90000001: { id: 90000001, type1: 3, type2: 3, type3: 1, type4: 1, codeName: 'ITEM_ETC_HP_POTION_01', objName: 'HP Potion' },
+    800001: { id: 800001, type1: 3, type2: 3, type3: 5, type4: 0, codeName: 'ITEM_GOLD_01', objName: 'Gold' },
+  }),
+);
 
 const pipePath = path.join(dataDir, 'test.sock');
 const hub = new PipeHub(pipePath);
@@ -123,6 +132,29 @@ console.log('   ✓ ingame (0xA102 ok + 0xB001)');
 
 if (!logs.some((l) => l.includes('Gateway login accepted'))) fail('missing login-accepted log');
 if (!logs.some((l) => l.includes('World entry confirmed'))) fail('missing world-entry log');
+
+// ---- bot brain scenario: kill a mob, loot, drink a potion --------------
+console.log('>> brain scenario (kill → loot → potion)');
+const scenarioDeadline = Date.now() + 30_000;
+const want = () =>
+  account.stats.kills >= 1 &&
+  account.stats.exp >= 1200 &&
+  logs.some((l) => l.includes('pickup')) &&
+  logs.some((l) => l.toLowerCase().includes('potion'));
+while (!want() && Date.now() < scenarioDeadline) {
+  if (account.state === 'error') fail(`hit error state: ${account.lastError}`);
+  await new Promise((r) => setTimeout(r, 100));
+}
+if (account.stats.kills < 1) fail(`expected kill, kills=${account.stats.kills}; logs: ${logs.slice(-12).join(' | ')}`);
+console.log(`   ✓ kill counted (${account.stats.kills})`);
+if (account.stats.exp < 1200) fail(`expected exp>=1200, got ${account.stats.exp}`);
+console.log(`   ✓ exp synced (${account.stats.exp})`);
+if (!logs.some((l) => l.includes('pickup'))) fail('missing pickup log');
+console.log('   ✓ loot picked up');
+if (!logs.some((l) => l.toLowerCase().includes('potion'))) fail('missing potion log');
+console.log('   ✓ HP potion used');
+if (!logs.some((l) => l.includes('character data'))) fail('missing character-data log');
+console.log('   ✓ character data parsed');
 
 const pid = gameProc!.pid!;
 console.log('>> stop()');

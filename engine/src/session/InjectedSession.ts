@@ -7,6 +7,7 @@ import {
   MSG_C2S,
   MSG_EVENT,
   MSG_S2C,
+  MSG_SEND_CMD,
   PipeHub,
   getHub,
 } from '../pipe.js';
@@ -15,6 +16,13 @@ import {
   OPCODE_LOGIN_RESPONSE,
   SroStreamParser,
 } from '../sro/stream.js';
+import { buildPacket } from '../sro/stream.js';
+import { World, type RefData, type RefObj } from '../sro/world.js';
+import { BotBrain, type BrainSettings } from '../sro/BotBrain.js';
+import {
+  OP_MOVE, OP_SELECT, OP_ACTION, OP_USE_ITEM,
+  buildMove, buildSelect, buildBasicAttack, buildPickup, buildUseItem,
+} from '../sro/packets.js';
 
 /** Injected session — drives the REAL game client through the injected DLL. */
 export interface InjectedDeps {
@@ -52,6 +60,9 @@ export class InjectedSession {
   private readonly hub: PipeHub;
   private readonly launch: NonNullable<InjectedDeps['launch']>;
   private readonly killProc: NonNullable<InjectedDeps['kill']>;
+  private readonly world: World;
+  private readonly brain: BotBrain;
+  private brainTimer?: ReturnType<typeof setInterval>;
 
   constructor(
     private readonly account: Account,
@@ -62,6 +73,31 @@ export class InjectedSession {
     this.hub = deps.hub ?? getHub();
     this.launch = deps.launch ?? defaultLaunch;
     this.killProc = deps.kill ?? defaultKill;
+    this.world = new World(loadRefData(), {
+      onDespawn: (id) => this.brain.onDespawn(id),
+      onExp: (_id, amount) => this.brain.gainExp(amount),
+      onLog: (level, msg) => this.onLog(level === 'warn' ? 'warn' : level === 'error' ? 'error' : 'info', msg),
+      onSelfVitals: () => this.syncStats(),
+    });
+    this.brain = new BotBrain(
+      this.world,
+      {
+        move: (x, y, z) => this.sendGame(OP_MOVE, buildMove(x, y, z)),
+        select: (id) => this.sendGame(OP_SELECT, buildSelect(id)),
+        attack: (id) => this.sendGame(OP_ACTION, buildBasicAttack(id)),
+        pickup: (id) => this.sendGame(OP_ACTION, buildPickup(id)),
+        useItem: (slot, tid) => this.sendGame(OP_USE_ITEM, buildUseItem(slot, tid)),
+        log: (level, msg) => this.onLog(level, msg),
+        onKill: () => { this.account.stats.kills += 1; this.onChange(); },
+        onExp: (amount) => {
+          this.account.stats.exp += amount;
+          if (this.world.self) this.world.self.exp += amount;
+          this.onChange();
+        },
+        onLoot: () => { /* inventory lives in world.self */ },
+      },
+      () => this.brainSettings(),
+    );
   }
 
   get running(): boolean {
@@ -76,6 +112,8 @@ export class InjectedSession {
     this.killed = false;
     this.c2s.reset();
     this.s2c.reset();
+    this.world.reset();
+    this.brain.stop();
     this.setState('launching');
 
     const cfg = loadConfig();
@@ -134,6 +172,8 @@ export class InjectedSession {
 
   /** Detach the pipe and (optionally) terminate the game process. */
   private cleanup(killGame: boolean): void {
+    if (this.brainTimer !== undefined) { clearInterval(this.brainTimer); this.brainTimer = undefined; }
+    this.brain.stop();
     this.clearAttachTimer();
     this.detach?.();
     this.detach = undefined;
@@ -142,6 +182,33 @@ export class InjectedSession {
       this.onLog('warn', `Game process ${this.pid} terminated`);
     }
     this.pid = undefined;
+  }
+
+  private sendGame(opcode: number, payload: number[]): void {
+    if (this.pid === undefined || payload.length === 0) return;
+    this.hub.send(this.pid, MSG_SEND_CMD, buildPacket(opcode, Buffer.from(payload)));
+  }
+
+  private brainSettings(): BrainSettings {
+    const s = this.account.settings;
+    return {
+      trainingRadius: s?.training?.radius ?? 80,
+      hpPotion: { enabled: s?.protection?.hpPotion?.enabled ?? true, value: s?.protection?.hpPotion?.value ?? 60 },
+      mpPotion: { enabled: s?.protection?.mpPotion?.enabled ?? true, value: s?.protection?.mpPotion?.value ?? 30 },
+      deadDelay: s?.protection?.deadDelay ?? 10,
+    };
+  }
+
+  private syncStats(): void {
+    const self = this.world.self;
+    if (!self) return;
+    const st = this.account.stats;
+    if (self.name) st.charName = self.name;
+    st.level = self.level;
+    st.exp = self.exp;
+    st.gold = self.gold;
+    st.location = `${self.pos.x.toFixed(0)}, ${self.pos.y.toFixed(0)}`;
+    this.onChange();
   }
 
   /* ---------------------------- pipe traffic ----------------------------- */
@@ -181,6 +248,7 @@ export class InjectedSession {
     }
 
     // server → client
+    this.world.handle(opcode, payload);
     if (opcode === OPCODE_LOGIN_RESPONSE) {
       const code = payload.length > 0 ? payload[0] : 0xff;
       if (code === 1) {
@@ -192,6 +260,12 @@ export class InjectedSession {
       if (this.advance('ingame')) {
         this.onLog('success', 'World entry confirmed — session is live');
       }
+    }
+
+    // character data arrived → brain takes over
+    if (this.world.self && !this.brain.running && this.account.state === 'ingame') {
+      this.brain.start();
+      this.brainTimer ??= setInterval(() => this.brain.tick(), BotBrain.TICK_MS);
     }
   }
 
@@ -306,4 +380,23 @@ function defaultKill(pid: number): void {
   } catch {
     /* already gone */
   }
+}
+
+/** refdata.json (engine data dir) — populated by the pk2 loader / E2E. */
+function loadRefData(): RefData {
+  try {
+    const dir = process.env.ENGINE_DATA_DIR ?? 'data';
+    const file = path.join(dir, 'refdata.json');
+    if (fs.existsSync(file)) {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, RefObj>;
+      const map = new Map<number, RefObj>();
+      for (const [k, v] of Object.entries(raw)) map.set(Number(k), v);
+      console.log(`[engine] refdata: ${map.size} objects`);
+      return { get: (id) => map.get(id) };
+    }
+    console.warn('[engine] no refdata.json — character parse will fail until pk2 loader runs');
+  } catch (err) {
+    console.error('[engine] refdata load failed:', err);
+  }
+  return { get: () => undefined };
 }

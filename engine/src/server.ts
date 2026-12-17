@@ -88,6 +88,9 @@ export class Server {
       case 'config.set':
         this.manager.setConfig(msg.patch);
         break;
+      case 'account.settings':
+        this.manager.setSettings(msg.id, msg.settings);
+        break;
       default:
         this.send(ws, { type: 'error', message: `Unknown message type` });
     }

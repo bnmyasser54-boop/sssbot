@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import type {
+import type { AccountSettings,
   Account,
   ClientMsg,
   EngineConfig,
@@ -233,6 +233,19 @@ export class SessionManager {
       this.order.push(account.id);
     }
     console.log('[engine] seeded 2 demo accounts');
+  }
+
+  setSettings(id: string, patch: AccountSettings): void {
+    const account = this.accounts.get(id);
+    if (!account) return;
+    const prev = account.settings ?? {};
+    account.settings = {
+      training: patch.training ? { ...prev.training, ...patch.training } : prev.training,
+      protection: patch.protection ? { ...prev.protection, ...patch.protection } : prev.protection,
+    };
+    this.persist();
+    this.log(id, 'info', 'Bot settings synced from UI');
+    this.emit({ type: 'account.updated', account });
   }
 
   private persist(): void {

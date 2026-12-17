@@ -316,8 +316,14 @@ export function HubProvider({ children }: { children: ReactNode }) {
 
   const patch = useCallback((id: string, p: Partial<Account>) => dispatch({ type: 'PATCH', id, patch: p }), []);
   const updateGeneral = useCallback((id: string, p: Partial<GeneralConfig>) => dispatch({ type: 'UPDATE_GENERAL', id, patch: p }), []);
-  const updateTraining = useCallback((id: string, p: Partial<TrainingConfig>) => dispatch({ type: 'UPDATE_TRAINING', id, patch: p }), []);
-  const updateProtection = useCallback((id: string, p: Partial<ProtectionConfig>) => dispatch({ type: 'UPDATE_PROTECTION', id, patch: p }), []);
+  const updateTraining = useCallback((id: string, p: Partial<TrainingConfig>) => {
+    dispatch({ type: 'UPDATE_TRAINING', id, patch: p });
+    send({ type: 'account.settings', id, settings: { training: p } });
+  }, []);
+  const updateProtection = useCallback((id: string, p: Partial<ProtectionConfig>) => {
+    dispatch({ type: 'UPDATE_PROTECTION', id, patch: p });
+    send({ type: 'account.settings', id, settings: { protection: p } });
+  }, []);
   const updateSkills = useCallback((id: string, p: Partial<SkillsConfig>) => dispatch({ type: 'UPDATE_SKILLS', id, patch: p }), []);
   const updateItems = useCallback((id: string, p: Partial<ItemsConfig>) => dispatch({ type: 'UPDATE_ITEMS', id, patch: p }), []);
   const log = useCallback((id: string, level: LogLevel, text: string) => dispatch({ type: 'ADD_LOG', id, level, text }), []);
