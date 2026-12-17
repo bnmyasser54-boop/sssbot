@@ -1,3 +1,5 @@
+import type { EngineConfig } from '@shared/protocol';
+
 export type PageKey =
   | 'general'
   | 'training'
@@ -237,4 +239,6 @@ export interface HubState {
   toasts: Toast[];
   confirm: ConfirmRequest | null;
   addOpen: boolean;
+  /** Engine config (demo vs injected client) — hydrated from the engine. */
+  config: EngineConfig | null;
 }

@@ -1,23 +1,25 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
 import type {
   Account,
   ClientMsg,
+  EngineConfig,
   LogLevel,
   LogEntry,
   ServerMsg,
 } from '../../../shared/protocol.js';
+import { loadConfig, saveConfig } from '../config.js';
+import { ACCOUNTS_FILE, DATA_DIR } from '../paths.js';
+import { InjectedSession } from './InjectedSession.js';
 import { MockSession } from './MockSession.js';
 
-const ENGINE_VERSION = '0.1.0-phase1';
-// cwd-based so the compiled engine (spawned next to its exe) keeps data
-// beside itself, while `npm run dev -w engine` keeps it in engine/data.
-const DATA_DIR = process.env.ENGINE_DATA_DIR ?? path.join(process.cwd(), 'data');
-const ACCOUNTS_FILE = path.join(DATA_DIR, 'accounts.json');
+const ENGINE_VERSION = '0.1.0-phase2';
 const LOG_CAP = 500;
 
 type AddMsg = Extract<ClientMsg, { type: 'account.add' }>;
+
+/** Both session kinds expose this surface. */
+type AnySession = MockSession | InjectedSession;
 
 interface PersistedState {
   version: number;
@@ -32,7 +34,7 @@ interface PersistedState {
 export class SessionManager {
   private readonly accounts = new Map<string, Account>();
   private readonly order: string[] = [];
-  private readonly sessions = new Map<string, MockSession>();
+  private readonly sessions = new Map<string, AnySession>();
   private readonly logs = new Map<string, LogEntry[]>();
   private logSeq = 1;
 
@@ -41,12 +43,27 @@ export class SessionManager {
   }
 
   hello(): ServerMsg {
+    const config = loadConfig();
     return {
       type: 'hello.ok',
       engine: ENGINE_VERSION,
-      demo: true,
+      demo: config.mode === 'demo',
+      config,
       accounts: this.order.map((id) => this.accounts.get(id)!).filter(Boolean),
     };
+  }
+
+  getConfig(): EngineConfig {
+    return loadConfig();
+  }
+
+  setConfig(patch: Partial<EngineConfig>): EngineConfig {
+    const config = saveConfig(patch);
+    this.emit({ type: 'config', config });
+    console.log(
+      `[engine] mode → ${config.mode === 'injected' ? 'INJECTED (real client)' : 'DEMO (simulation)'}`,
+    );
+    return config;
   }
 
   /* ------------------------------- commands ------------------------------- */
@@ -131,19 +148,29 @@ export class SessionManager {
 
   /* -------------------------------- internals ----------------------------- */
 
-  private sessionFor(id: string) {
+  private sessionFor(id: string): AnySession {
+    const account = this.accounts.get(id)!;
+    const cfg = loadConfig();
+    const wantInjected = cfg.mode === 'injected' && cfg.gamePath.trim().length > 0;
+
     let session = this.sessions.get(id);
+    if (session && (session instanceof InjectedSession) !== wantInjected) {
+      // mode switched since this session was created — rebuild it
+      session.stop();
+      this.sessions.delete(id);
+      session = undefined;
+    }
     if (!session) {
-      const account = this.accounts.get(id)!;
-      session = new MockSession(
-        account,
-        () => this.emit({ type: 'account.updated', account }),
-        (level, msg) => this.log(id, level, msg),
-      );
+      const onChange = () => this.emit({ type: 'account.updated', account });
+      const onLog = (level: LogLevel, msg: string) => this.log(id, level, msg);
+      session = wantInjected
+        ? new InjectedSession(account, onChange, onLog)
+        : new MockSession(account, onChange, onLog);
       this.sessions.set(id, session);
     }
     return session;
   }
+
 
   private log(id: string, level: LogLevel, msg: string): void {
     const entry: LogEntry = { id: this.logSeq++, t: Date.now(), level, msg };

@@ -64,14 +64,25 @@ outside this local file.
 ## Phase 2 — injection transport (why it is required)
 
 Zenger Online (iSRO "Rigid" client) **drops the connection when a proxy sits
-between client and server**, so a MITM-proxy architecture is out. The plan:
+between client and server**, so a MITM-proxy architecture is out. What shipped:
 
-1. `dll/` — C++ **x86** DLL using Microsoft Detours (the client is 32-bit),
-   hooked into the game process, intercepts send/recv.
-2. DLL ↔ engine over a **named pipe** (framed binary), one pipe per client
-   instance — the engine multiplexes N games into N sessions.
-3. The bot brain stays in the engine (TypeScript), not in the DLL: the DLL is a
-   dumb transport, which keeps it tiny and easy to re-test per client update.
+1. `native/dll/` — C++ **x86** DLL (compiled with zig, no MSVC/Detours license
+   concerns): IAT-hooks `WSASend/WSARecv/send/recv/connect/WSAConnect` plus
+   `GetQueuedCompletionStatus`/`WSAGetOverlappedResult` so both blocking and
+   overlapped receives are captured. The DLL is a dumb transport — it only
+   forwards raw stream chunks.
+2. `native/injector/` — creates the game process suspended, announces its PID,
+   injects the DLL via `CreateRemoteThread(LoadLibraryA)`, resumes.
+3. DLL ↔ engine over **one named pipe** (`\\.\pipe\silkroad-hub`), framed as
+   `[u32 len][u8 type][payload]`; the HELLO frame carries the game PID so the
+   engine routes each connection to its `InjectedSession` (N games, N sessions
+   in one process).
+4. `engine/src/sro/stream.ts` parses the SRO wire format
+   (`[u16 size][u16 opcode][payload]`, size excludes itself) and drives the
+   session states: first C→S packet → authenticating, `0xA102` payload ≠ 1 →
+   error, `0xB001` (character selection "ready") → ingame.
+5. Outbound injection (engine → DLL `SEND` command) is already framed — Phase 3
+   plugs the bot brain into it.
 
 Clientless (Phase 4) becomes another transport behind the same interface — no
 UI changes, which is exactly why the seam exists.
@@ -80,7 +91,7 @@ UI changes, which is exactly why the seam exists.
 
 | Phase | Deliverable |
 |---|---|
-| 1 ✅ | Hub + tabs + multi-session engine + live UI (current) |
-| 2 | Injected transport: C++ DLL + named pipe + client launcher integration |
+| 1 ✅ | Hub + tabs + multi-session engine + live UI |
+| 2 ✅ | Injected transport: C++ x86 DLL + injector + named pipe + SRO framing parser (E2E tested) |
 | 3 | Bot brain modules: training, pickup, protection, buffs, town loop |
 | 4 | Clientless transport (direct TCP), profile import from OasisBot configs |

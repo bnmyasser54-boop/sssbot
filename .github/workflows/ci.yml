@@ -25,11 +25,31 @@ jobs:
       - name: Build UI
         run: npm run build:ui
 
+      # Full pipeline tests: demo lifecycle over WebSocket + injected session
+      # over the pipe hub with a scripted fake DLL (no Windows needed).
+      - name: E2E tests (demo + injected)
+        run: npm run test:e2e
+
+      # Compile-check the injection layer (x86 Windows PE) on every push.
+      - name: Build native layer (x86 DLL + injector)
+        run: |
+          python3 -m pip install --quiet ziglang
+          bash native/build.sh
+
       # Nothing large is ever committed to the repo — the built bundle is
       # uploaded as a short-lived workflow artifact instead.
       - uses: actions/upload-artifact@v4
         with:
           name: ui-dist
           path: ui/dist
+          retention-days: 7
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-dist
+          path: |
+            native/dist/silkroad_inject.dll
+            native/dist/injector.exe
           retention-days: 7
           if-no-files-found: error

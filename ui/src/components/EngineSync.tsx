@@ -16,6 +16,7 @@ export function EngineSync() {
       switch (m.type) {
         case 'hello.ok':
           actions.hydrate(m.accounts.map(fromEngineAccount));
+          if (m.config) actions.syncConfig(m.config);
           break;
         case 'account.added':
           actions.importAccount(fromEngineAccount(m.account));
@@ -28,6 +29,9 @@ export function EngineSync() {
           break;
         case 'account.log':
           actions.engineLog(m.id, mapLogLevel(m.entry.level), m.entry.msg);
+          break;
+        case 'config':
+          actions.syncConfig(m.config);
           break;
         case 'error':
           actions.toast(m.message, 'warning');

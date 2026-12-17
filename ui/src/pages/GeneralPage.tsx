@@ -352,6 +352,69 @@ function SettingsGrid({ account, dimmed }: { account: Account; dimmed?: boolean 
   );
 }
 
+function EngineClientBox() {
+  const { state, actions } = useHub();
+  const cfg = state.config;
+  const [mode, setMode] = useState<string>(cfg?.mode ?? 'demo');
+  const [gamePath, setGamePath] = useState(cfg?.gamePath ?? '');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (cfg) {
+      setMode(cfg.mode);
+      setGamePath(cfg.gamePath);
+    }
+  }, [cfg]);
+
+  const dirty = cfg !== null && (cfg.mode !== mode || cfg.gamePath !== gamePath.trim());
+
+  return (
+    <GroupBox title="Engine · Game client" className="mb-4">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Mode" hint="Demo simulates sessions · Real client injects the DLL into sro_client">
+          <Select
+            value={mode}
+            onChange={setMode}
+            options={[
+              { value: 'demo', label: 'Demo (simulation)' },
+              { value: 'injected', label: 'Real client (injection)' },
+            ]}
+          />
+        </Field>
+        <Field label="Client executable" hint="Absolute path, e.g. C:\\Silkroad\\sro_client.exe">
+          <TextInput
+            value={gamePath}
+            onChange={(e) => setGamePath(e.target.value)}
+            placeholder="C:\Silkroad\sro_client.exe"
+            disabled={mode === 'demo'}
+            spellCheck={false}
+          />
+        </Field>
+      </div>
+      <div className="mt-3 flex items-center justify-between gap-3">
+        <p className="text-[11.5px] leading-4 text-faint">
+          {mode === 'injected'
+            ? 'The engine launches the client suspended, injects silkroad_inject.dll and drives it over a local pipe — no proxy, no disconnect.'
+            : 'Demo mode runs simulated sessions so the UI can be tested without the game.'}
+        </p>
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={!dirty || saving}
+          onClick={() => {
+            setSaving(true);
+            actions.saveConfig({ mode: mode as 'demo' | 'injected', gamePath: gamePath.trim() });
+            actions.toast(mode === 'injected' ? 'Engine set to real client mode' : 'Engine set to demo mode', 'success');
+            setTimeout(() => setSaving(false), 400);
+          }}
+        >
+          {dirty ? 'Save engine settings' : 'Saved'}
+        </Button>
+      </div>
+    </GroupBox>
+  );
+}
+
 export function GeneralPage({ account }: { account: Account }) {
   const character = getCharacter(account);
   const connecting = account.connection === 'connecting';
@@ -371,6 +434,7 @@ export function GeneralPage({ account }: { account: Account }) {
         )
       }
     >
+      <EngineClientBox />
       {!online || connecting ? (
         <>
           <LoginPanel account={account} />

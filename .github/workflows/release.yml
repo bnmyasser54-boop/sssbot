@@ -42,6 +42,15 @@ jobs:
       - name: Compile engine to engine.exe
         run: bun build ./engine/src/index.ts --compile --outfile engine.exe
 
+      # Injection layer: silkroad_inject.dll (hook DLL, x86) + injector.exe —
+      # both must be 32-bit to match the Rigid client, cross-compiled with zig.
+      - name: Build native layer (x86 DLL + injector)
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -m pip install --quiet ziglang
+          bash native/build.sh
+
       # Desktop shell (Tauri). bundle.active is false in tauri.conf.json, so
       # this produces the raw executable without installer/icon packaging.
       # Output is tee'd so failures surface as annotations we can read.
@@ -81,6 +90,8 @@ jobs:
           if (-not $exe) { throw "Tauri executable not found in target/release" }
           Copy-Item $exe.FullName "$out/SilkroadHub.exe"
           Copy-Item "engine.exe" "$out/engine.exe"
+          Copy-Item "native/dist/silkroad_inject.dll" "$out/silkroad_inject.dll"
+          Copy-Item "native/dist/injector.exe" "$out/injector.exe"
           Copy-Item "README.md" "$out/README.md"
           Compress-Archive -Path $out -DestinationPath "$out.zip" -Force
           "ASSET=$out.zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8

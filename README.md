@@ -16,7 +16,7 @@
 
 > أول ما تعملوا Tag جديد (`v0.1.0` مثلاً) — GitHub Actions بيبني النسخة وينزلها على الريليس أوتوماتيك.
 
-## ✅ الحالة الآن — Phase 1: الهب + التيبات (شغّال)
+## ✅ الحالة الآن — Phase 2: طبقة الحقن (شغّال)
 
 | المكوّن | الحالة |
 |---|---|
@@ -26,9 +26,23 @@
 | محرك سشنات متعدد (Instance-based) + حفظ الحسابات على диск | ✅ |
 | دورة كاملة: launching → connecting → authenticating → ingame (وضع Demo) | ✅ |
 | GitHub Actions: بناء تلقائي مع كل Push + نسخة على Releases مع كل Tag | ✅ |
-| injection DLL (C++ x86 + Detours) | ⏳ Phase 2 |
+| **DLL حقن C++ x86** — IAT hooks لـ winsock (WSASend/WSARecv/…) + IOCP + named pipe | ✅ |
+| **injector.exe** — يفتح اللعبة معلّقة ويعمل LoadLibrary عن بُعد | ✅ |
+| محرك بيفهم باكتات SRO الحقيقية (`[u16 size][u16 opcode]`) وحالات اللوجين | ✅ |
+| اختبارات E2E آلية: دورة Demo + خط الأنابيب الكامل بـ DLL وهمي | ✅ |
 | عقل البوت الحقيقي (ترينج، لوت، حماية…) | ⏳ Phase 3 |
 | وضع Clientless | ⏳ Phase 4 |
+
+### التشغيل بالوضع الحقيقي (الحقن)
+
+السيرفر بيمنع البروكسي فـ العميل لازم يتشرح — الخطوات:
+
+1. نزّل آخر Release وفك الضغط (فيه `SilkroadHub.exe` + `engine.exe` + `injector.exe` + `silkroad_inject.dll` — **الاتنين دول x86 عشان الكلاينت 32-بت**).
+2. افتح التطبيق → صفحة **General** → صندوق **Engine · Game client**.
+3. اختار **Real client (injection)** وحطّ مسار `sro_client.exe` مطلق (زي `C:\Silkroad\sro_client.exe`) و**Save**.
+4. اعمل Start للحساب — المحرك بيفتح اللعبة معلّقة، بينزّل الـ DLL جواها، وبعدين بيتابع اللوجين لحد ما يدخل العالم (المراحل بتظهر في التابلت والتيب).
+
+> في وضع **Demo** (الافتراضي) كل حاجة بتتسجّل تلقائيًا من غير اللعبة — للتجربة والتطوير.
 
 ## 🚀 التشغيل للتطوير
 
@@ -58,19 +72,26 @@ npm run tauri build      # نسخة التطوير: npm run tauri dev (مع تش
 
 | الويركفلو | بيشغل إمتى | بيعمل إيه |
 |---|---|---|
-| `CI` | مع كل Push / PR | Typecheck + بناء الواجهة + رفع الـ build كـ artifact مؤقت (7 أيام) |
-| `Release` | مع كل Tag `v*` | بيبني محرك مدمج (exe) + تطبيق Tauri + ينزلهم **كـ Release** |
+| `CI` | مع كل Push / PR | Typecheck + بناء الواجهة + **اختبارات E2E** + بناء الـ DLL والـ injector (compile check) + رفع الـ artifacts المؤقتة (7 أيام) |
+| `Release` | مع كل Tag `v*` | بيبني محرك مدمج (exe) + تطبيق Tauri + طبقة الحقن (x86) + ينزلهم **كـ Release واحد** |
 
 **مفيش أي ملف كبير بيتخزن في الجيت** — كل الخرجيات بتروح للـ Artifacts المؤقتة أو الـ Releases.
 
 ## 🗺️ خارطة الطريق
 
 1. **Phase 1** ✅ — الهب، التيبات، المحرك المتعدد، الشكل الحديث، CI/Releases.
-2. **Phase 2** — طبقة الـ injection: DLL بالـ C++ (x86 + Detours) جوه كلاينت Rigid (Zenger Online) وتبعت الباكتات للمحرك عبر Named Pipe. مطلوبة لأن السيرفر بيمنع البروكسي (ديسكونكت).
-3. **Phase 3** — عقل البوت: ترينج، لوت، حماية، سكربتات (صفحات الإعدادات جاهزة وبتتكلم مع المحرك).
+2. **Phase 2** ✅ — طبقة الـ injection: DLL x86 (IAT hooks + IOCP) جوه كلاينت Rigid + injector + محرك بيقرأ باكتات SRO الحقيقية، كله بيتبني على GitHub Actions.
+3. **Phase 3** — عقل البوت: ترينج، لوت، حماية، إرسال باكتات (الأنابيب والإرسال من المحرك للـ DLL جاهزين).
 4. **Phase 4** — وضع Clientless (نفس المحرك، ترانسبورت TCP مباشر).
 
 التفاصيل المعمارية في [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+### اختبارات
+
+```bash
+npm run test:e2e     # دورة Demo كاملة + خط أنابيب الحقن بـ DLL وهمي (من غير ويندوز)
+npm run build:native # بناء الـ DLL والـ injector محليًا (محتاج ziglang فقط)
+```
 
 ## 📁 البنية
 
@@ -78,6 +99,7 @@ npm run tauri build      # نسخة التطوير: npm run tauri dev (مع تش
 ├── ui/          واجهة React (التيبات، السايدبار، الصفحات) — Vite + Tailwind v4
 ├── engine/      محرك السشنات (Node/Bun + TS) — مصدر الحقيقة الوحيد للحسابات
 ├── shared/      بروتوكول الرسائل المشترك (أنواع TS) بين الواجهة والمحرك
+├── native/      طبقة الحقن: dll/ (C++ x86 hooks) + injector/ + build.sh
 ├── src-tauri/   قشرة Tauri (تفتح المحرك مع النافذة)
 └── .github/     وركفلوهات CI + Release
 ```

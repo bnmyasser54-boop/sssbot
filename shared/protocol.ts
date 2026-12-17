@@ -43,6 +43,15 @@ export interface LogEntry {
 
 /* ----------------------------- client → engine ---------------------------- */
 
+/** Engine configuration — demo simulation vs real injected client. */
+export type EngineConfig = {
+  mode: 'demo' | 'injected';
+  /** Absolute path to the Silkroad client executable (injected mode). */
+  gamePath: string;
+  /** Optional override for injector.exe (defaults to next to the engine). */
+  injectorPath: string;
+};
+
 export type ClientMsg =
   | { type: 'hello'; token?: string }
   | { type: 'account.add'; name: string; username: string; password: string; server: string }
@@ -51,17 +60,20 @@ export type ClientMsg =
   | { type: 'account.stop'; id: string }
   | { type: 'hub.startAll' }
   | { type: 'hub.stopAll' }
-  | { type: 'logs.clear'; id: string };
+  | { type: 'logs.clear'; id: string }
+  | { type: 'config.get' }
+  | { type: 'config.set'; patch: Partial<EngineConfig> };
 
 /* ----------------------------- engine → client ---------------------------- */
 
 export type ServerMsg =
-  | { type: 'hello.ok'; engine: string; demo: boolean; accounts: Account[] }
+  | { type: 'hello.ok'; engine: string; demo: boolean; accounts: Account[]; config?: EngineConfig }
   | { type: 'account.added'; account: Account }
   | { type: 'account.updated'; account: Account }
   | { type: 'account.removed'; id: string }
   | { type: 'account.log'; id: string; entry: LogEntry }
   | { type: 'logs.cleared'; id: string }
+  | { type: 'config'; config: EngineConfig }
   | { type: 'error'; message: string };
 
 export const ENGINE_WS_PATH = '/engine';

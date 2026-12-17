@@ -49,8 +49,11 @@ export class Server {
       ws.on('error', () => this.clients.delete(ws));
     });
 
+    const cfg = this.manager.getConfig();
     console.log(`[engine] Silkroad Hub engine listening on ws://127.0.0.1:${this.port}/engine`);
-    console.log('[engine] mode: DEMO (mock sessions — injection transport arrives in Phase 2)');
+    console.log(
+      `[engine] mode: ${cfg.mode === 'injected' ? `INJECTED (client: ${cfg.gamePath || 'no path set'})` : 'DEMO (mock sessions)'}`,
+    );
   }
 
   private dispatch(ws: WebSocket, msg: ClientMsg): void {
@@ -78,6 +81,12 @@ export class Server {
         break;
       case 'logs.clear':
         this.manager.clearLogs(msg.id);
+        break;
+      case 'config.get':
+        this.send(ws, { type: 'config', config: this.manager.getConfig() });
+        break;
+      case 'config.set':
+        this.manager.setConfig(msg.patch);
         break;
       default:
         this.send(ws, { type: 'error', message: `Unknown message type` });

@@ -1,0 +1,309 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Account, LogLevel } from '../../../shared/protocol.js';
+import { loadConfig } from '../config.js';
+import {
+  MSG_C2S,
+  MSG_EVENT,
+  MSG_S2C,
+  PipeHub,
+  getHub,
+} from '../pipe.js';
+import {
+  OPCODE_CHARACTER_SELECTION,
+  OPCODE_LOGIN_RESPONSE,
+  SroStreamParser,
+} from '../sro/stream.js';
+
+/** Injected session — drives the REAL game client through the injected DLL. */
+export interface InjectedDeps {
+  /** Launch the game + DLL; resolves with the game PID. */
+  launch?: (
+    gamePath: string,
+    injectorPath: string,
+    onExit: (code: number | null) => void,
+  ) => Promise<number>;
+  /** Terminate the game process. */
+  kill?: (pid: number) => void;
+  hub?: PipeHub;
+}
+
+type State = Account['state'];
+
+const RANK: Record<string, number> = {
+  stopped: 0,
+  launching: 1,
+  connecting: 2,
+  authenticating: 3,
+  ingame: 4,
+};
+
+const ATTACH_TIMEOUT_MS = 45_000;
+
+export class InjectedSession {
+  private pid?: number;
+  private detach?: () => void;
+  private attachTimer?: ReturnType<typeof setTimeout>;
+  private killed = false;
+  private generation = 0;
+  private readonly c2s = new SroStreamParser('c2s');
+  private readonly s2c = new SroStreamParser('s2c');
+  private readonly hub: PipeHub;
+  private readonly launch: NonNullable<InjectedDeps['launch']>;
+  private readonly killProc: NonNullable<InjectedDeps['kill']>;
+
+  constructor(
+    private readonly account: Account,
+    private readonly onChange: () => void,
+    private readonly onLog: (level: LogLevel, msg: string) => void,
+    deps: InjectedDeps = {},
+  ) {
+    this.hub = deps.hub ?? getHub();
+    this.launch = deps.launch ?? defaultLaunch;
+    this.killProc = deps.kill ?? defaultKill;
+  }
+
+  get running(): boolean {
+    return this.account.state !== 'stopped' && this.account.state !== 'error';
+  }
+
+  start(): void {
+    if (this.running) return;
+    this.cleanup(true); // a previous errored attempt may still hold a game process
+    const a = this.account;
+    a.lastError = undefined;
+    this.killed = false;
+    this.c2s.reset();
+    this.s2c.reset();
+    this.setState('launching');
+
+    const cfg = loadConfig();
+    if (!cfg.gamePath) {
+      this.fail('No game client path configured — set it in General → Game client');
+      return;
+    }
+    this.onLog('info', `Launching ${cfg.gamePath}`);
+
+    const gen = ++this.generation;
+    const alive = () => gen === this.generation && !this.killed;
+
+    void this.hub
+      .ensureListening()
+      .then(() => this.launch(cfg.gamePath, cfg.injectorPath, (code) => {
+        if (alive()) this.onInjectorExit(code);
+      }))
+      .then((pid) => {
+        if (!alive()) {
+          // session was stopped while the injector was running — clean up
+          if (pid) this.killProc(pid);
+          return;
+        }
+        this.pid = pid;
+        this.onLog('info', `Game process started (pid ${pid}) — waiting for injected DLL…`);
+        this.setState('connecting');
+
+        this.detach = this.hub.attach(pid, {
+          onData: (type, payload) => {
+            if (alive()) this.onPipeData(type, payload);
+          },
+          onClose: () => {
+            if (alive()) this.onPipeClose();
+          },
+        });
+
+        this.attachTimer = setTimeout(() => {
+          if (alive() && (this.account.state === 'connecting' || this.account.state === 'launching')) {
+            this.fail('Injected DLL did not connect — check silkroad_inject.dll is next to injector.exe');
+          }
+        }, ATTACH_TIMEOUT_MS);
+      })
+      .catch((err: unknown) => {
+        if (!alive()) return;
+        this.fail(err instanceof Error ? err.message : String(err));
+      });
+  }
+
+  stop(): void {
+    if (this.account.state === 'stopped' && !this.pid) return;
+    this.killed = true;
+    this.cleanup(true);
+    this.setState('stopped');
+    this.onLog('warn', 'Session stopped by user');
+  }
+
+  /** Detach the pipe and (optionally) terminate the game process. */
+  private cleanup(killGame: boolean): void {
+    this.clearAttachTimer();
+    this.detach?.();
+    this.detach = undefined;
+    if (killGame && this.pid !== undefined) {
+      this.killProc(this.pid);
+      this.onLog('warn', `Game process ${this.pid} terminated`);
+    }
+    this.pid = undefined;
+  }
+
+  /* ---------------------------- pipe traffic ----------------------------- */
+
+  private onPipeData(type: number, payload: Buffer): void {
+    this.clearAttachTimer();
+    if (type === MSG_C2S) {
+      const { packets, error } = this.c2s.push(payload);
+      if (error) this.onLog('warn', `protocol: ${error}`);
+      for (const p of packets) this.onPacket(p.dir, p.opcode, p.payload);
+    } else if (type === MSG_S2C) {
+      const { packets, error } = this.s2c.push(payload);
+      if (error) this.onLog('warn', `protocol: ${error}`);
+      for (const p of packets) this.onPacket(p.dir, p.opcode, p.payload);
+    } else if (type === MSG_EVENT) {
+      const code = payload[0];
+      const detail = payload.length > 2 ? payload.subarray(2, 2 + payload[1]).toString('utf8') : '';
+      if (code === 1) {
+        this.advance('connecting');
+        this.onLog('info', `Gateway connection → ${detail || '…'}`);
+      } else if (code === 2) {
+        this.onLog('info', `Socket connected (${detail})`);
+      } else if (code === 3) {
+        this.fail(`Gateway connect failed${detail ? `: ${detail}` : ''}`);
+      }
+    }
+  }
+
+  private onPacket(dir: 'c2s' | 's2c', opcode: number, payload: Buffer): void {
+    if (dir === 'c2s') {
+      if (this.account.state !== 'ingame') {
+        if (this.advance('authenticating') && this.account.state === 'authenticating') {
+          this.onLog('info', `Authenticating "${this.account.username}"…`);
+        }
+      }
+      return;
+    }
+
+    // server → client
+    if (opcode === OPCODE_LOGIN_RESPONSE) {
+      const code = payload.length > 0 ? payload[0] : 0xff;
+      if (code === 1) {
+        this.onLog('success', 'Gateway login accepted — character list received');
+      } else {
+        this.fail(`Login rejected by gateway (code 0x${code.toString(16)})`);
+      }
+    } else if (opcode === OPCODE_CHARACTER_SELECTION) {
+      if (this.advance('ingame')) {
+        this.onLog('success', 'World entry confirmed — session is live');
+      }
+    }
+  }
+
+  private onPipeClose(): void {
+    this.clearAttachTimer();
+    if (this.killed || this.account.state === 'stopped' || this.account.state === 'error') return;
+    this.fail('Transport to the game was lost (DLL disconnected)');
+  }
+
+  private onInjectorExit(code: number | null): void {
+    if (this.killed || code === 0 || code === null) return;
+    this.fail(`Injector exited with code ${code}`);
+  }
+
+  /* -------------------------------- helpers ------------------------------ */
+
+  private advance(state: State): boolean {
+    const cur = RANK[this.account.state] ?? 0;
+    if ((RANK[state] ?? 0) <= cur) return false;
+    this.setState(state);
+    return true;
+  }
+
+  private fail(message: string): void {
+    this.clearAttachTimer();
+    this.account.lastError = message;
+    this.setState('error');
+    this.onLog('error', message);
+  }
+
+  private setState(state: State): void {
+    this.account.state = state;
+    this.onChange();
+  }
+
+  private clearAttachTimer(): void {
+    if (this.attachTimer) {
+      clearTimeout(this.attachTimer);
+      this.attachTimer = undefined;
+    }
+  }
+}
+
+/* --------------------------- default deps (win) -------------------------- */
+
+function defaultLaunch(
+  gamePath: string,
+  injectorPath: string,
+  onExit: (code: number | null) => void,
+): Promise<number> {
+  return new Promise((resolve, reject) => {
+    if (!fs.existsSync(gamePath)) {
+      reject(new Error(`Game client not found: ${gamePath}`));
+      return;
+    }
+    const exe = resolveInjector(injectorPath);
+    if (!exe) {
+      reject(new Error('injector.exe not found (set its path in General → Game client)'));
+      return;
+    }
+
+    const child = spawn(exe, [gamePath], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let resolved = false;
+    let out = '';
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      out += chunk.toString('utf8');
+      for (const line of out.split(/\r?\n/)) {
+        const m = /^PID=(\d+)$/.exec(line.trim());
+        if (m && !resolved) {
+          resolved = true;
+          resolve(Number(m[1]));
+        }
+      }
+    });
+    let errBuf = '';
+    child.stderr?.on('data', (chunk: Buffer) => {
+      errBuf += chunk.toString('utf8');
+    });
+    child.on('error', (err) => {
+      if (!resolved) reject(err);
+    });
+    child.on('exit', (code) => {
+      onExit(code);
+      if (!resolved) {
+        reject(new Error(`Injector failed${errBuf ? `: ${errBuf.trim()}` : ` (exit ${code})`}`));
+      }
+    });
+  });
+}
+
+function resolveInjector(configured: string): string | undefined {
+  const candidates = [
+    configured,
+    process.env.SILKHUB_INJECTOR ?? '',
+    path.join(path.dirname(process.execPath), 'injector.exe'),
+    path.join(process.cwd(), 'native', 'dist', 'injector.exe'),
+  ].filter(Boolean);
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return undefined;
+}
+
+function defaultKill(pid: number): void {
+  try {
+    if (process.platform === 'win32') {
+      spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' });
+    } else {
+      process.kill(pid, 'SIGKILL');
+    }
+  } catch {
+    /* already gone */
+  }
+}

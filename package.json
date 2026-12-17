@@ -11,6 +11,8 @@
     "dev:ui": "npm run dev -w ui",
     "dev:engine": "npm run dev -w engine",
     "build:ui": "npm run build -w ui",
-    "typecheck": "npm run typecheck -w ui && npm run typecheck -w engine"
+    "typecheck": "npm run typecheck -w ui && npm run typecheck -w engine",
+    "test:e2e": "ENGINE_DATA_DIR=/tmp/silkhub-e2e-demo TEST_PORT=4791 npx tsx engine/scripts/e2e-demo.ts && ENGINE_DATA_DIR=/tmp/silkhub-e2e-inject npx tsx engine/scripts/e2e-injected.ts",
+    "build:native": "bash native/build.sh"
   }
 }

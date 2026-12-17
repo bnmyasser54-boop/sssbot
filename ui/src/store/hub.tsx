@@ -20,7 +20,7 @@ import type {
 import { createInitialAccounts, LOGIN_STEPS, starterInventory } from '../data/mock';
 import { send } from '../lib/ws';
 import { deriveStats, enterWorldPatch, mapConnection } from '../lib/engine';
-import type { Account as EngineAccount } from '@shared/protocol';
+import type { Account as EngineAccount, EngineConfig } from '@shared/protocol';
 import { accountLabel, currentPosition, inGame } from '../lib/hub';
 import { nowTime, uid } from '../lib/format';
 
@@ -31,6 +31,7 @@ export type Action =
   | { type: 'HYDRATE'; accounts: Account[] }
   | { type: 'OPEN_ADD' }
   | { type: 'CLOSE_ADD' }
+  | { type: 'SET_CONFIG'; config: EngineConfig }
   | { type: 'ADD_ACCOUNT'; account: Account }
   | { type: 'CLOSE_ACCOUNT'; id: string }
   | { type: 'CONFIRM_CLOSE'; accountId: string | null }
@@ -64,6 +65,7 @@ function initState(): HubState {
     toasts: [],
     confirm: null,
     addOpen: false,
+    config: null,
   };
 }
 
@@ -99,6 +101,8 @@ function reducer(state: HubState, action: Action): HubState {
       return { ...state, addOpen: true };
     case 'CLOSE_ADD':
       return { ...state, addOpen: false };
+    case 'SET_CONFIG':
+      return { ...state, config: action.config };
     case 'ADD_ACCOUNT': {
       const exists = state.accounts.some((a) => a.id === action.account.id);
       if (exists) {
@@ -242,6 +246,8 @@ export interface HubActions {
   engineLog: (id: string, level: LogLevel, text: string) => void;
   openAdd: () => void;
   closeAdd: () => void;
+  syncConfig: (config: EngineConfig) => void;
+  saveConfig: (patch: Partial<EngineConfig>) => void;
   patch: (id: string, patch: Partial<Account>) => void;
   updateGeneral: (id: string, patch: Partial<GeneralConfig>) => void;
   updateTraining: (id: string, patch: Partial<TrainingConfig>) => void;
@@ -331,6 +337,14 @@ export function HubProvider({ children }: { children: ReactNode }) {
 
   const openAdd = useCallback(() => dispatch({ type: 'OPEN_ADD' }), []);
   const closeAdd = useCallback(() => dispatch({ type: 'CLOSE_ADD' }), []);
+
+  const syncConfig = useCallback(
+    (config: EngineConfig) => dispatch({ type: 'SET_CONFIG', config }),
+    [],
+  );
+  const saveConfig = useCallback((patch: Partial<EngineConfig>) => {
+    send({ type: 'config.set', patch });
+  }, []);
 
   const hydrate = useCallback((accounts: Account[]) => dispatch({ type: 'HYDRATE', accounts }), []);
 
@@ -557,13 +571,13 @@ export function HubProvider({ children }: { children: ReactNode }) {
 
   const actions = useMemo<HubActions>(() => ({
     openAccount, showAll, go, toggleSidebar, addAccount, requestClose, closeAccount, cancelConfirm, confirmClose,
-    hydrate, importAccount, syncEngine, engineLog, openAdd, closeAdd,
+    hydrate, importAccount, syncEngine, engineLog, openAdd, closeAdd, syncConfig, saveConfig,
     patch, updateGeneral, updateTraining, updateProtection, updateSkills, updateItems,
     login, logout, selectCharacter, startBot, stopBot, applySettings, setAreaAndStart, startAll, stopAll, applyAll,
     log, clearLog, chat, resetStats, removeItem, setParty, toast, dismissToast,
   }), [
     openAccount, showAll, go, toggleSidebar, addAccount, requestClose, closeAccount, cancelConfirm, confirmClose,
-    hydrate, importAccount, syncEngine, engineLog, openAdd, closeAdd,
+    hydrate, importAccount, syncEngine, engineLog, openAdd, closeAdd, syncConfig, saveConfig,
     patch, updateGeneral, updateTraining, updateProtection, updateSkills, updateItems,
     login, logout, selectCharacter, startBot, stopBot, applySettings, setAreaAndStart, startAll, stopAll, applyAll,
     log, clearLog, chat, resetStats, removeItem, setParty, toast, dismissToast,
