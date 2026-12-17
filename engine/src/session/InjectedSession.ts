@@ -135,6 +135,9 @@ export class InjectedSession {
       .ensureListening()
       .then(() => {
         this.onLog('info', `pipe hub listening (${this.hub.pipePath})`);
+        return this.killStaleGame(cfg.gamePath);
+      })
+      .then(() => {
         return this.launch(cfg.gamePath, cfg.injectorPath, (code) => {
           if (alive()) this.onInjectorExit(code);
         });
@@ -180,6 +183,25 @@ export class InjectedSession {
         if (!alive()) return;
         this.fail(err instanceof Error ? err.message : String(err));
       });
+  }
+
+  /** Close a stale game instance (holds the client's single-instance mutex). */
+  private killStaleGame(gamePath: string): Promise<void> {
+    if (process.platform !== 'win32') return Promise.resolve();
+    return new Promise((resolve) => {
+      const base = path.basename(gamePath);
+      let settled = false;
+      const done = () => { if (!settled) { settled = true; resolve(); } };
+      try {
+        const k = spawn('taskkill', ['/IM', base, '/F'], { stdio: 'ignore' });
+        k.on('exit', (code) => {
+          if (code === 0) this.onLog('warn', `stale ${base} terminated before launch`);
+          done();
+        });
+        k.on('error', done);
+      } catch { done(); }
+      setTimeout(done, 3000);
+    });
   }
 
   stop(): void {
@@ -382,12 +404,28 @@ function defaultLaunch(
     const watchdog = setTimeout(() => {
       if (resolved) return;
       resolved = true;
-      try { child.kill(); } catch { /* already gone */ }
       const trail = readDllStatusTrail();
-      reject(new Error(
-        `Injector produced no output within 15s (child pid=${child.pid ?? 'NONE'}, last output: ${JSON.stringify(out.slice(-160))})`
-        + (trail ? ` | DLL trail: ${trail}` : ''),
-      ));
+      const pid = child.pid;
+      const finish = (state: string) => {
+        try { child.kill(); } catch { /* already gone */ }
+        reject(new Error(
+          `Injector produced no output within 15s (child pid=${pid ?? 'NONE'}, process=${state}, last output: ${JSON.stringify(out.slice(-160))})`
+          + (trail ? ` | DLL trail: ${trail}` : ''),
+        ));
+      };
+      if (pid !== undefined && process.platform === 'win32') {
+        // Is the child actually running (held by AV?) or already gone?
+        let tl = '';
+        try {
+          const t = spawn('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { stdio: ['ignore', 'pipe', 'ignore'] });
+          t.stdout?.on('data', (d: Buffer) => { tl += d.toString('utf8'); });
+          const safety = setTimeout(() => finish('unknown (tasklist timeout)'), 3000);
+          t.on('exit', () => { clearTimeout(safety); finish(tl.includes(String(pid)) ? 'RUNNING — held before main (AV?)' : 'GONE — terminated at creation (AV?)'); });
+          t.on('error', () => { clearTimeout(safety); finish('unknown (tasklist failed)'); });
+        } catch { finish('unknown'); }
+      } else {
+        finish(pid === undefined ? 'never created' : 'n/a');
+      }
     }, 15_000);
 
     child.stdout?.on('data', (chunk: Buffer) => {
