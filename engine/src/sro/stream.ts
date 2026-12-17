@@ -13,8 +13,12 @@ export type SroPacket =
 
 export type SroParseResult = { packets: SroPacket[]; error?: string };
 
-export const OPCODE_LOGIN_REQUEST = 0x6102; // C→S gateway login (any 0x61xx works as "auth started")
+export const OPCODE_LOGIN_REQUEST = 0x6102; // C→S gateway login (classic)
+export const OPCODE_LOGIN_GLOBAL = 0x610a; // C→S gateway login for Rigid/iSRO (>= Chinese)
 export const OPCODE_LOGIN_RESPONSE = 0xa102; // S→C gateway login result (payload[0] === 1 → ok)
+export const OPCODE_SERVER_LIST = 0xa101; // S→C gateway server list
+export const OPCODE_CHAR_LIST = 0xb007; // S→C character listing (type=2 → lobby)
+export const OPCODE_CHAR_JOIN = 0x7001; // C→S select character {str name}
 export const OPCODE_CHARACTER_SELECTION = 0xb001; // S→C character selection → "Ready" = world entered
 
 export class SroStreamParser {

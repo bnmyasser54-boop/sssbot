@@ -15,7 +15,11 @@ import {
 } from '../pipe.js';
 import {
   OPCODE_CHARACTER_SELECTION,
+  OPCODE_CHAR_JOIN,
+  OPCODE_CHAR_LIST,
+  OPCODE_LOGIN_GLOBAL,
   OPCODE_LOGIN_RESPONSE,
+  OPCODE_SERVER_LIST,
   SroStreamParser,
 } from '../sro/stream.js';
 import { buildPacket } from '../sro/stream.js';
@@ -57,6 +61,10 @@ export class InjectedSession {
   private pid?: number;
   private detach?: () => void;
   private attachTimer?: ReturnType<typeof setTimeout>;
+  private locale = 0;
+  private serverId: number | undefined;
+  private loginSent = false;
+  private charSelectSent = false;
   private killed = false;
   private generation = 0;
   private readonly c2s = new SroStreamParser('c2s');
@@ -119,6 +127,10 @@ export class InjectedSession {
     this.s2c.reset();
     this.world.reset();
     this.brain.stop();
+    this.loginSent = false;
+    this.charSelectSent = false;
+    this.serverId = undefined;
+    this.locale = 0;
     this.setState('launching');
 
     const cfg = loadConfig();
@@ -158,6 +170,9 @@ export class InjectedSession {
           },
           onClose: () => {
             if (alive()) this.onPipeClose();
+          },
+          onHello: () => {
+            if (alive()) this.onDllAttached();
           },
         });
 
@@ -302,6 +317,10 @@ export class InjectedSession {
       if (this.advance('ingame')) {
         this.onLog('success', 'World entry confirmed — session is live');
       }
+    } else if (opcode === OPCODE_SERVER_LIST) {
+      this.onServerList(payload);
+    } else if (opcode === OPCODE_CHAR_LIST) {
+      this.onCharList(payload);
     }
 
     // character data arrived → brain takes over
@@ -309,6 +328,132 @@ export class InjectedSession {
       this.brain.start();
       this.brainTimer ??= setInterval(() => this.brain.tick(), BotBrain.TICK_MS);
     }
+  }
+
+  /** HELLO routed by the pipe hub — injection is confirmed; stop the attach timer. */
+  private onDllAttached(): void {
+    this.clearAttachTimer();
+    this.onLog('success', 'DLL attached — injection confirmed');
+  }
+
+  /** S→C 0xA101: pick the configured server and fire the gateway login. */
+  private onServerList(payload: Buffer): void {
+    if (this.loginSent || this.account.state === 'ingame') return;
+    try {
+      let o = 0;
+      const u8 = () => payload[o++];
+      const u16 = () => { const v = payload.readUInt16LE(o); o += 2; return v; };
+      const str = () => { const n = u16(); const t = payload.toString('latin1', o, o + n); o += n; return t; };
+      while (o < payload.length && u8() !== 0) { u8(); str(); } // regions
+      const servers: { id: number; name: string }[] = [];
+      while (o < payload.length && u8() === 1) {
+        const id = u16();
+        const name = str();
+        u8(); // status (Rigid >= Chinese: no capacity fields)
+        servers.push({ id, name });
+      }
+      if (servers.length === 0) {
+        this.onLog('warn', 'Server list empty — cannot log in');
+        return;
+      }
+      const want = (this.account.server || '').toLowerCase();
+      const pick = servers.find((x) => x.name.toLowerCase() === want) ?? servers[0];
+      this.serverId = pick.id;
+      this.onLog('info', `Servers: ${servers.map((x) => x.name).join(', ')} → "${pick.name}" (id ${pick.id})`);
+      this.sendGatewayLogin(pick.id);
+    } catch (err) {
+      this.onLog('warn', `server list parse failed: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+
+  /** C→S 0x610A — Rigid/iSRO gateway login (locale, user, pass, shard, channel). */
+  private sendGatewayLogin(serverId: number): void {
+    if (this.loginSent) return;
+    this.loginSent = true;
+    if (!this.locale) this.locale = this.readLocale();
+    const user = Buffer.from(this.account.username || '', 'latin1');
+    const pass = Buffer.from(this.account.password || '', 'latin1');
+    const buf = Buffer.concat([
+      Buffer.from([this.locale & 255]),
+      Buffer.from([user.length & 255, user.length >> 8]), user,
+      Buffer.from([pass.length & 255, pass.length >> 8]), pass,
+      Buffer.from([serverId & 255, serverId >> 8]),
+      Buffer.from([0]), // channel
+    ]);
+    this.sendRaw(OPCODE_LOGIN_GLOBAL, buf);
+    this.onLog('info', `Gateway login sent for "${this.account.username}" (server ${serverId}, locale ${this.locale})`);
+  }
+
+  /** Locale byte = first byte of DIVISIONINFO.TXT inside the game's media.pk2. */
+  private readLocale(): number {
+    try {
+      const pk2Path = findMediaPk2(loadConfig().gamePath);
+      if (!pk2Path) return 0;
+      const reader = new Pk2Reader(pk2Path);
+      const data = reader.readFile('DIVISIONINFO.TXT');
+      try { reader.close?.(); } catch { /* ignore */ }
+      if (data && data.length > 0) return data[0];
+    } catch (err) {
+      this.onLog('warn', `locale read failed: ${err instanceof Error ? err.message : err}`);
+    }
+    return 0;
+  }
+
+  /** S→C 0xB007: pick a character and send the join request. */
+  private onCharList(payload: Buffer): void {
+    if (this.charSelectSent || this.account.state === 'ingame') return;
+    try {
+      let o = 0;
+      const u8 = () => payload[o++];
+      const u16 = () => { const v = payload.readUInt16LE(o); o += 2; return v; };
+      const u32 = () => { const v = payload.readUInt32LE(o); o += 4; return v; };
+      const str = () => { const n = u16(); const t = payload.toString('latin1', o, o + n); o += n; return t; };
+      const type = u8();
+      const result = u8();
+      if (type !== 2 || result !== 1) {
+        this.onLog('warn', `character list ignored (type=${type} result=${result})`);
+        return;
+      }
+      const count = u8();
+      const names: string[] = [];
+      for (let i = 0; i < count; i++) {
+        u32();                 // model
+        const name = str();
+        str();                 // extra string (>= Chinese)
+        o += 1 + 1;            // scale, level
+        o += 8;                // exp (u64)
+        o += 2 + 2 + 2;        // str, int, stat points
+        o += 4;                // skill points (>= Chinese_Old)
+        o += 4 + 4;            // hp, mp
+        o += 2;                // region (>= Chinese_Old)
+        const deleting = u8() !== 0;
+        if (deleting) o += 4;  // time till deletion
+        o += 4;                // last logout (>= Chinese)
+        o += 1;                // has guild
+        if (u8() === 0x01) str(); // grant name
+        o += 1;                // academy
+        const items = u8(); o += items * 5;
+        const avatars = u8(); o += avatars * 5;
+        if (!deleting) names.push(name);
+      }
+      if (names.length === 0) {
+        this.onLog('warn', 'Character list has no selectable characters');
+        return;
+      }
+      const preferred = this.account.stats?.charName;
+      const pick = preferred && names.includes(preferred) ? preferred : names[0];
+      this.charSelectSent = true;
+      const nb = Buffer.from(pick, 'latin1');
+      this.sendRaw(OPCODE_CHAR_JOIN, Buffer.concat([Buffer.from([nb.length & 255, nb.length >> 8]), nb]));
+      this.onLog('info', `Characters [${names.join(', ')}] — selecting "${pick}"`);
+    } catch (err) {
+      this.onLog('warn', `character list parse failed: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+
+  private sendRaw(opcode: number, buf: Buffer): void {
+    if (this.pid === undefined || buf.length === 0) return;
+    this.hub.send(this.pid, MSG_SEND_CMD, buildPacket(opcode, buf));
   }
 
   private onPipeClose(): void {

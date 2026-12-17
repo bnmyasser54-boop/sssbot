@@ -79,6 +79,8 @@ using fn_GQCS = BOOL(WINAPI*)(HANDLE, LPDWORD, PULONG_PTR, LPOVERLAPPED*, DWORD)
 using fn_WSAGetOverlappedResult = BOOL(WSAAPI*)(SOCKET, LPWSAOVERLAPPED, LPDWORD, BOOL, LPDWORD);
 
 fn_WSASend p_WSASend = nullptr;
+using fn_GetProcAddress = FARPROC(WINAPI*)(HMODULE, LPCSTR);
+fn_GetProcAddress p_GetProcAddress = nullptr;
 fn_WSARecv p_WSARecv = nullptr;
 fn_send p_send = nullptr;
 fn_recv p_recv = nullptr;
@@ -162,6 +164,7 @@ bool TakeRecvCtx(LPWSAOVERLAPPED ov, RecvCtx* out) {
 
 int WSAAPI Hook_WSASend(SOCKET s, LPWSABUF buffers, DWORD count, LPDWORD sent, DWORD flags,
                         LPWSAOVERLAPPED ov, LPWSAOVERLAPPED_COMPLETION_ROUTINE cr) {
+    g_gameSocket = s; // most-recent active socket — command routing target
     if (buffers && count) {
         DWORD total = 0;
         for (DWORD i = 0; i < count; ++i) total += buffers[i].len;
@@ -190,6 +193,7 @@ int WSAAPI Hook_WSARecv(SOCKET s, LPWSABUF buffers, DWORD count, LPDWORD recvd, 
 }
 
 int WSAAPI Hook_send(SOCKET s, const char* buf, int len, int flags) {
+    g_gameSocket = s;
     if (buf && len > 0) PipeSend(MSG_C2S, buf, (uint32_t)len);
     return p_send(s, buf, len, flags);
 }
@@ -235,6 +239,42 @@ int WSAAPI Hook_WSAConnect(SOCKET s, const sockaddr* name, int namelen, LPWSABUF
     g_gameSocket = s;
     PipeSendEvent(r == 0 ? 2 : 3, r == 0 ? detail : "connect failed");
     return r;
+}
+
+BOOL WINAPI Hook_GetQueuedCompletionStatus(HANDLE port, LPDWORD bytes, PULONG_PTR key,
+                                           LPOVERLAPPED* ovl, DWORD timeout);
+BOOL WSAAPI Hook_WSAGetOverlappedResult(SOCKET s, LPWSAOVERLAPPED ov, LPDWORD bytes, BOOL wait, LPDWORD flags);
+
+// The game resolves several winsock functions dynamically (GetProcAddress /
+// delay-load) — an IAT patch alone misses them. Intercept resolution and
+// hand back our detours; originals are captured on first sight.
+FARPROC WINAPI Hook_GetProcAddress(HMODULE mod, LPCSTR name) {
+    FARPROC real = p_GetProcAddress ? p_GetProcAddress(mod, name) : nullptr;
+    if (!name || !real) return real;
+    HMODULE ws2 = GetModuleHandleA("ws2_32.dll");
+    HMODULE k32 = GetModuleHandleA("kernel32.dll");
+    if (mod != ws2 && mod != k32) return real;
+
+    struct Entry { const char* n; void* hook; void** orig; };
+    static const Entry map[] = {
+        {"WSASend", reinterpret_cast<void*>(Hook_WSASend), reinterpret_cast<void**>(&p_WSASend)},
+        {"WSARecv", reinterpret_cast<void*>(Hook_WSARecv), reinterpret_cast<void**>(&p_WSARecv)},
+        {"send", reinterpret_cast<void*>(Hook_send), reinterpret_cast<void**>(&p_send)},
+        {"recv", reinterpret_cast<void*>(Hook_recv), reinterpret_cast<void**>(&p_recv)},
+        {"connect", reinterpret_cast<void*>(Hook_connect), reinterpret_cast<void**>(&p_connect)},
+        {"WSAConnect", reinterpret_cast<void*>(Hook_WSAConnect), reinterpret_cast<void**>(&p_WSAConnect)},
+        {"WSAGetOverlappedResult", reinterpret_cast<void*>(Hook_WSAGetOverlappedResult),
+         reinterpret_cast<void**>(&p_WSAGetOverlappedResult)},
+        {"GetQueuedCompletionStatus", reinterpret_cast<void*>(Hook_GetQueuedCompletionStatus),
+         reinterpret_cast<void**>(&p_GQCS)},
+    };
+    for (const auto& e : map) {
+        if (std::strcmp(name, e.n) == 0) {
+            if (e.orig && !*e.orig) *e.orig = reinterpret_cast<void*>(real);
+            return reinterpret_cast<FARPROC>(e.hook);
+        }
+    }
+    return real;
 }
 
 BOOL WINAPI Hook_GetQueuedCompletionStatus(HANDLE port, LPDWORD bytes, PULONG_PTR key,
@@ -325,6 +365,8 @@ void InstallHooks() {
          reinterpret_cast<void**>(&p_GQCS), false},
         {"ws2_32.dll", "WSAGetOverlappedResult", reinterpret_cast<void*>(Hook_WSAGetOverlappedResult),
          reinterpret_cast<void**>(&p_WSAGetOverlappedResult), false},
+        {"kernel32.dll", "GetProcAddress", reinterpret_cast<void*>(Hook_GetProcAddress),
+         reinterpret_cast<void**>(&p_GetProcAddress), true},
     };
 
     HMODULE modules[256];
@@ -353,14 +395,14 @@ void InstallHooks() {
         }
         g_specPatched[si] = done;
     }
-    static const char* kNames[] = {"WSASend", "WSARecv", "send", "recv", "connect", "WSAConnect", "GQCS", "WSAGetOverlapped"};
+    static const char* kNames[] = {"WSASend", "WSARecv", "send", "recv", "connect", "WSAConnect", "GQCS", "WSAGetOverlapped", "GetProcAddr"};
     std::string list;
     for (size_t i = 0; i < sizeof(specs) / sizeof(specs[0]); ++i) {
         list += kNames[i];
         list += g_specPatched[i] ? "+ " : "- ";
     }
     char hookMsg[200];
-    std::snprintf(hookMsg, sizeof(hookMsg), "hooks %d/8: %s", patched, list.c_str());
+    std::snprintf(hookMsg, sizeof(hookMsg), "hooks %d/9: %s", patched, list.c_str());
     StatusLine(hookMsg);
 }
 

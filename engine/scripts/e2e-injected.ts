@@ -133,6 +133,9 @@ console.log('   ✓ ingame (0xA102 ok + 0xB001)');
 
 if (!logs.some((l) => l.includes('Gateway login accepted'))) fail('missing login-accepted log');
 if (!logs.some((l) => l.includes('World entry confirmed'))) fail('missing world-entry log');
+if (!logs.some((l) => l.includes('DLL attached'))) fail('missing DLL-attached log');
+if (!logs.some((l) => l.includes('Gateway login sent'))) fail('missing gateway-login-sent log');
+if (!logs.some((l) => l.includes('selecting "Hero"'))) fail('missing char-select log');
 
 // ---- bot brain scenario: kill a mob, loot, drink a potion --------------
 console.log('>> brain scenario (kill → loot → potion)');

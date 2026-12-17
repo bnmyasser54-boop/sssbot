@@ -36,6 +36,8 @@ export interface Account {
   /** display name — also used as the tab title */
   name: string;
   username: string;
+  /** stored for gateway auto-login (personal-use tool, local file only) */
+  password?: string;
   server: string;
   state: SessionState;
   stats: AccountStats;

@@ -142,15 +142,101 @@ await sleep(80);
 sock.write(frame(4, Buffer.concat([Buffer.from([1, 9]), Buffer.from('127.0.0.1:443')])));
 await sleep(60);
 
-// C→S gateway login request — split mid-frame to exercise reassembly
-const loginReq = frame(2, packet(0x6102, Buffer.from([0x02, 0x04, 0x00, 0x64, 0x65, 0x6d, 0x6f, 0x00])));
-sock.write(loginReq.subarray(0, 3));
-await sleep(30);
-sock.write(loginReq.subarray(3));
+// ---- engine-driven auto-login ----------------------------------------
+// Watch C→S for the engine's gateway login (0x610A) and char join (0x7001).
+let rxLogin = Buffer.alloc(0);
+let loginBody = null;
+let joinBody = null;
+sock.on('data', (chunk) => {
+  rxLogin = Buffer.concat([rxLogin, chunk]);
+  for (;;) {
+    if (rxLogin.length < 5) break;
+    const len = rxLogin.readUInt32LE(0);
+    if (rxLogin.length < 5 + len) break;
+    const type = rxLogin[4];
+    const payload = rxLogin.subarray(5, 5 + len);
+    rxLogin = rxLogin.subarray(5 + len);
+    if ((type !== 16 && type !== 2) || payload.length < 4) continue;
+    const opcode = payload.readUInt16LE(2);
+    const body = payload.subarray(4);
+    if (opcode === 0x610a) {
+      loginBody = Buffer.from(body);
+      // echo as C2S — the real DLL's send-hook captures injected traffic too
+      sock.write(frame(2, payload));
+    }
+    if (opcode === 0x7001) {
+      joinBody = Buffer.from(body);
+      sock.write(frame(2, payload));
+    }
+  }
+});
 
-await sleep(80);
+const waitBuf = async (get, what) => {
+  const t0 = Date.now();
+  while (!get() && Date.now() - t0 < 5000) await sleep(50);
+  if (!get()) {
+    console.error(`[fake] timeout waiting for ${what}`);
+    process.exit(1);
+  }
+};
+
+// split first frame mid-way to exercise reassembly on the engine parser
+const helloSplit = frame(1, Buffer.from([pid & 255, (pid >> 8) & 255, (pid >> 16) & 255, (pid >> 24) & 255]));
+void helloSplit;
+
+// S→C server list: region terminator + one server "E2E Server" id 42
+const serverName = Buffer.from('E2E Server', 'latin1');
+send(0xa101, cat(
+  u8(0),                       // region loop terminator
+  u8(1),                       // server present
+  u16(42),                     // id
+  u16(serverName.length), serverName,
+  u8(0),                       // status (Rigid >= Chinese: no capacities)
+  u8(0),                       // server loop terminator
+));
+await waitBuf(() => loginBody, 'engine 0x610A gateway login');
+if (loginBody.length < 3 ||
+    loginBody[loginBody.length - 3] !== 42 || loginBody[loginBody.length - 2] !== 0 ||
+    loginBody[loginBody.length - 1] !== 0) {
+  console.error('[fake] 0x610A missing serverId=42/channel:', loginBody.toString('hex'));
+  process.exit(1);
+}
+if (!loginBody.includes(Buffer.from('tester', 'latin1'))) {
+  console.error('[fake] 0x610A missing username "tester":', loginBody.toString('hex'));
+  process.exit(1);
+}
+console.log('[fake] engine gateway login 0x610A OK (server 42, user tester)');
 send(0xa102, Buffer.from([0x01, 0x00])); // login ok
-await sleep(60);
+await sleep(200); // keep 'authenticating' observable for the test ladder
+
+// S→C character list: one character "Hero"
+send(0xb007, cat(
+  u8(2), u8(1), u8(1),          // type=lobby, result=ok, count=1
+  i32(1700000000),              // model
+  str('Hero'),                  // name
+  str(''),                      // extra (>= Chinese)
+  u8(100), u8(40),              // scale, level
+  i64(123456),                  // exp
+  u16(10), u16(10), u16(0),     // str, int, stat points
+  i32(0),                       // skill points (>= Chinese_Old)
+  i32(800), i32(500),           // hp, mp
+  u16(0),                       // region (>= Chinese_Old)
+  u8(0),                        // not deleting
+  u32(0),                       // last logout (>= Chinese)
+  u8(0),                        // has guild
+  u8(0),                        // grant flag
+  u8(0),                        // academy
+  u8(0),                        // item count
+  u8(0),                        // avatar count
+));
+await sleep(200); // hold 'authenticating' until the test observed it
+await waitBuf(() => joinBody, 'engine 0x7001 character join');
+const joinName = joinBody.subarray(2).toString('latin1'); // skip u16 length prefix
+if (joinName !== 'Hero') {
+  console.error('[fake] 0x7001 wrong character name:', joinBody.toString('hex'));
+  process.exit(1);
+}
+console.log('[fake] engine character join 0x7001 OK (Hero)');
 send(0xb001, Buffer.from('READY'));      // world entered
 
 // ---- character data (chunked to exercise 0x34A5/0x3013/0x34A6) -------

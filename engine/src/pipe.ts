@@ -24,6 +24,8 @@ export const MSG_PONG = 0x12;
 export interface PipeSessionHandlers {
   onData(type: number, payload: Buffer): void;
   onClose(): void;
+  /** Fired when the DLL's HELLO was routed to this session (attach confirmed). */
+  onHello?: () => void;
 }
 
 let cachedPipePath: string | undefined;
@@ -174,10 +176,11 @@ export class PipeHub {
     socket.on('error', onClose);
   }
 
-  private bindSocket(pid: number, socket: net.Socket, _handlers: PipeSessionHandlers): void {
+  private bindSocket(pid: number, socket: net.Socket, handlers: PipeSessionHandlers): void {
     const prev = this.sockets.get(pid);
     if (prev && prev !== socket) prev.destroy();
     this.sockets.set(pid, socket);
+    handlers.onHello?.();
   }
 }
 

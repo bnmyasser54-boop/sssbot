@@ -82,6 +82,7 @@ export class SessionManager {
       id: randomUUID(),
       name,
       username,
+      password: input.password,
       server: input.server.trim() || 'Zenger Online',
       state: 'stopped',
       stats: {
