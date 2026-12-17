@@ -54,19 +54,33 @@ int main(int argc, char** argv) {
     }
 
     // The engine publishes its per-process pipe name via SILKHUB_PIPE.
-    const char* envPipe = std::getenv("SILKHUB_PIPE");
+    // --pipe=<name> carries the engine's pipe name (bulletproof); it is NOT
+    // forwarded to the game. Env is only a fallback.
+    std::string pipeArg;
+    std::vector<char*> fwd;  // game command line: exe + real game args
+    for (int i = 1; i < argc; ++i) {
+        const char* a = argv[i];
+        if (std::strncmp(a, "--pipe=", 7) == 0 && a[7] != '\0') pipeArg = a + 7;
+        else fwd.push_back(argv[i]);
+    }
+    const char* envPipe = pipeArg.empty() ? std::getenv("SILKHUB_PIPE") : pipeArg.c_str();
     const std::string pipeName = (envPipe && envPipe[0]) ? envPipe : "\\\\.\\pipe\\silkroad-hub";
+    std::printf("INJ start pipe=%s\n", pipeName.c_str());
+    std::fflush(stdout);
+    // Native Win32 env set — the game (and the DLL inside it) inherit this
+    // reliably regardless of how the engine spawned us.
+    SetEnvironmentVariableA("SILKHUB_PIPE", pipeName.c_str());
     if (!WaitNamedPipeA(pipeName.c_str(), 3000)) {
         std::printf("ERR engine pipe not listening: %s (win32=%lu)\n", pipeName.c_str(), GetLastError());
         return 3;
     }
 
-    // Command line: every argument quoted, exe included (argv[0] semantics).
+    // Command line: every game argument quoted, exe included — --pipe= filtered.
     std::string cl;
-    for (int i = 1; i < argc; ++i) {
-        if (i > 1) cl += ' ';
+    for (size_t i = 0; i < fwd.size(); ++i) {
+        if (i > 0) cl += ' ';
         cl += '"';
-        cl += argv[i];
+        cl += fwd[i];
         cl += '"';
     }
     std::vector<char> clBuf(cl.begin(), cl.end());

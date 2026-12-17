@@ -359,9 +359,26 @@ function defaultLaunch(
       return;
     }
 
-    const child = spawn(exe, [gamePath], { stdio: ['ignore', 'pipe', 'pipe'] });
+    console.log(`[launch] spawning ${exe} (pipe=${process.env.SILKHUB_PIPE ?? 'default'})`);
+    // argv[2] = pipe name: env inheritance from bun-spawned children is not
+    // trusted on Windows; the injector re-publishes it to the game natively.
+    const child = spawn(exe, [gamePath, `--pipe=${process.env.SILKHUB_PIPE ?? ''}`], { stdio: ['ignore', 'pipe', 'pipe'] });
+    console.log(`[launch] injector child pid=${child.pid ?? '?'} — waiting for PID line`);
     let resolved = false;
     let out = '';
+
+    // Watchdog: silence from the injector must become a visible error, never
+    // an eternal 'waiting' state.
+    const watchdog = setTimeout(() => {
+      if (resolved) return;
+      resolved = true;
+      try { child.kill(); } catch { /* already gone */ }
+      const trail = readDllStatusTrail();
+      reject(new Error(
+        `Injector produced no output within 15s (last output: ${JSON.stringify(out.slice(-160))})`
+        + (trail ? ` | DLL trail: ${trail}` : ''),
+      ));
+    }, 15_000);
 
     child.stdout?.on('data', (chunk: Buffer) => {
       out += chunk.toString('utf8');
@@ -371,6 +388,7 @@ function defaultLaunch(
         const m = /^PID=(\d+)$/.exec(line.trim());
         if (m && !resolved) {
           resolved = true;
+          clearTimeout(watchdog);
           resolve(Number(m[1]));
         } else if (line.trim()) {
           console.log(`[injector] ${line.trim()}`);
@@ -382,11 +400,14 @@ function defaultLaunch(
       errBuf += chunk.toString('utf8');
     });
     child.on('error', (err) => {
-      if (!resolved) reject(err);
+      clearTimeout(watchdog);
+      if (!resolved) { resolved = true; reject(err); }
     });
     child.on('exit', (code) => {
+      clearTimeout(watchdog);
       onExit(code);
       if (!resolved) {
+        resolved = true;
         reject(new Error(`Injector failed${errBuf ? `: ${errBuf.trim()}` : ` (exit ${code})`}`));
       }
     });
