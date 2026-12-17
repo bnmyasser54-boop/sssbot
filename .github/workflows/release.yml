@@ -42,6 +42,19 @@ jobs:
       - name: Compile engine to engine.exe
         run: bun build ./engine/src/index.ts --compile --outfile engine.exe
 
+      # engine.exe is ~100 MB (bun runtime) — compress it with xz so the
+      # release download stays small; the app extracts it on first run.
+      - name: Pack engine.exe as xz (smaller download)
+        shell: bash
+        run: |
+          set -eo pipefail
+          SEVENZ="${ProgramFiles:-}/7-Zip/7z.exe"
+          if [ ! -f "$SEVENZ" ]; then SEVENZ="C:/Program Files/7-Zip/7z.exe"; fi
+          if [ ! -f "$SEVENZ" ]; then echo "::error::7-Zip not found on runner"; exit 1; fi
+          "$SEVENZ" a -txz -mx=6 engine.exe.xz engine.exe
+          rm engine.exe
+          ls -la engine.exe.xz
+
       # Injection layer: silkroad_inject.dll (hook DLL, x86) + injector.exe —
       # both must be 32-bit to match the Rigid client, cross-compiled with zig.
       - name: Build native layer (x86 DLL + injector)
@@ -89,11 +102,18 @@ jobs:
             Select-Object -First 1
           if (-not $exe) { throw "Tauri executable not found in target/release" }
           Copy-Item $exe.FullName "$out/SilkroadHub.exe"
-          Copy-Item "engine.exe" "$out/engine.exe"
+          Copy-Item "engine.exe.xz" "$out/engine.exe.xz"
           Copy-Item "native/dist/silkroad_inject.dll" "$out/silkroad_inject.dll"
           Copy-Item "native/dist/injector.exe" "$out/injector.exe"
           Copy-Item "README.md" "$out/README.md"
-          Compress-Archive -Path $out -DestinationPath "$out.zip" -Force
+          $sevenz = Join-Path $env:ProgramFiles "7-Zip\7z.exe"
+          if (Test-Path $sevenz) {
+            # max deflate — noticeably smaller than Compress-Archive on binaries
+            & $sevenz a -tzip -mx=9 "$out.zip" "$out" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "7z zip failed ($LASTEXITCODE)" }
+          } else {
+            Compress-Archive -Path $out -DestinationPath "$out.zip" -Force
+          }
           "ASSET=$out.zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Publish GitHub Release

@@ -5,6 +5,7 @@ import { accountLabel, accountStatus, getCharacter, inGame } from '../lib/hub';
 import { fmt, fmtCompact } from '../lib/format';
 import { useHub } from '../store/hub';
 import { Button, GroupBox, Portrait, StatusBadge } from '../components/ui';
+import { EngineSettingsBox } from '../components/EngineSettingsBox';
 
 function Tile({ icon: Icon, label, value, caption, tone }: { icon: LucideIcon; label: string; value: string | number; caption: string; tone: 'accent' | 'ok' | 'violet' | 'sand' }) {
   const toneClass = { accent: 'text-accent-2 border-accent/30 bg-accent/10', ok: 'text-ok border-ok/30 bg-ok/10', violet: 'text-[#9d8ff5] border-violet/40 bg-violet/10', sand: 'text-sand border-sand/30 bg-sand/10' }[tone];
@@ -118,6 +119,8 @@ export function AllAccountsPage() {
           Add account
         </Button>
       </header>
+
+      <EngineSettingsBox className="mb-4" />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Tile icon={Users} label="Accounts" value={accounts.length} caption={`${accounts.length - inGameCount} offline`} tone="sand" />

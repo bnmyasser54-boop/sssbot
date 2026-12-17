@@ -1,5 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::fs;
+use std::io::{BufReader, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use tauri::{Manager, RunEvent};
@@ -7,15 +10,71 @@ use tauri::{Manager, RunEvent};
 /// Handle to the bundled engine process (engine.exe next to the app).
 struct EngineHandle(Mutex<Option<Child>>);
 
+/// Native file picker for the Silkroad client (invoked by the UI's Browse button).
+#[tauri::command]
+fn pick_game_exe() -> Option<String> {
+    rfd::FileDialog::new()
+        .add_filter("Silkroad client", &["exe"])
+        .set_title("Select sro_client.exe")
+        .pick_file()
+        .map(|p| p.to_string_lossy().to_string())
+}
+
+/// The release ships `engine.exe.xz` (keeps the download small); decompress it
+/// once on first run. Returns the engine path when it exists afterwards.
+fn ensure_engine_exe(dir: &Path) -> Option<PathBuf> {
+    let exe = dir.join(if cfg!(windows) { "engine.exe" } else { "engine" });
+    if exe.exists() {
+        return Some(exe);
+    }
+    let packed = dir.join("engine.exe.xz");
+    if !packed.exists() {
+        return None;
+    }
+
+    let tmp = dir.join("engine.exe.tmp");
+    let result = (|| -> std::io::Result<()> {
+        let input = fs::File::open(&packed)?;
+        let mut decoder = BufReader::new(xz2::read::XzDecoder::new(input));
+        let mut output = fs::File::create(&tmp)?;
+        std::io::copy(&mut decoder, &mut output)?;
+        output.flush()?;
+        Ok(())
+    })();
+
+    match result {
+        Ok(()) => {
+            let _ = fs::rename(&tmp, &exe);
+            if exe.exists() {
+                let _ = fs::remove_file(&packed); // no longer needed
+                return Some(exe);
+            }
+            None
+        }
+        Err(err) => {
+            let _ = fs::remove_file(&tmp);
+            let _ = fs::write(
+                dir.join("first-run.log"),
+                format!("engine extraction failed: {err}\n"),
+            );
+            None
+        }
+    }
+}
+
 fn main() {
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![pick_game_exe])
         .setup(|app| {
             let exe_dir = std::env::current_exe()?
                 .parent()
                 .map(|p| p.to_path_buf())
                 .unwrap_or_default();
 
-            let engine = exe_dir.join(if cfg!(windows) { "engine.exe" } else { "engine" });
+            let engine = ensure_engine_exe(&exe_dir).unwrap_or_else(|| {
+                exe_dir.join(if cfg!(windows) { "engine.exe" } else { "engine" })
+            });
+
             if engine.exists() {
                 match Command::new(&engine)
                     .current_dir(&exe_dir)
